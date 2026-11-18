@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Purpose
+
+Stirpe renders family trees from GEDCOM files. Use GEDCOM's own vocabulary for domain names (individual, family, spouse, child, event, cross-reference / xref) rather than ad-hoc synonyms.
+
+Supported format: GEDCOM 5.5 at minimum; later versions may be added.
+
+## Design boundaries
+
+Three separate concerns, with dependencies pointing inward to the domain model:
+
+1. **GEDCOM parsing** — an anti-corruption layer at the edge. Owns everything format-specific: lines, levels, tags, `@xref@` pointers, version differences. Its output is the domain model; nothing GEDCOM-shaped leaks past it.
+2. **Family-tree domain model** — individuals, families and their relationships, independent of any file format or version.
+3. **Layout and rendering** — depends only on the domain model, never on parser types. Test it with model instances built directly, not GEDCOM text.
+
+Supporting a new GEDCOM version must be a parser change only, never a domain-model change.
+
+## Project state
+
+Freshly generated Kotlin Multiplatform + Compose Multiplatform template targeting **Desktop (JVM) only**. `Greeting`, `sayHello`, `App`'s button demo and the `example()` tests are template scaffolding, not domain code.
+
+## Commands
+
+- Run desktop app: `./gradlew :desktopApp:run`
+- Run with Compose hot reload: `./gradlew :desktopApp:hotRun --auto`
+- All tests (`commonTest` + `jvmTest`): `./gradlew :shared:jvmTest`
+- Single test class/method: `./gradlew :shared:jvmTest --tests "it.csanfilippo.stirpe.SharedCommonTest.example"`
+- Full verification: `./gradlew check`
+- Native installer for current OS (dmg/msi/deb): `./gradlew :desktopApp:packageDistributionForCurrentOS`
+
+No linter or formatter is configured; `kotlin.code.style=official` is the only style setting.
+
+## Architecture
+
+Two Gradle modules, versions centralized in `gradle/libs.versions.toml`:
+
+- `:shared` — KMP module (only `jvm()` target). All app logic and Compose UI live here.
+  - `commonMain`: platform-agnostic code and UI. Platform differences are expressed with `expect`/`actual` (see `Platform.kt` → `Platform.jvm.kt`).
+  - `jvmMain`: JVM `actual` implementations.
+  - `commonTest` uses `kotlin.test`; since JVM is the only target, it runs through `jvmTest`.
+  - Compose resources go in `src/commonMain/composeResources/` and are accessed via the generated `stirpe.shared.generated.resources.Res` accessor.
+- `:desktopApp` — plain Kotlin/JVM module; only the `main()` entry point (`it.csanfilippo.stirpe.MainKt`) that opens a window hosting `App()` from `:shared`. Keep it a thin shell.
+
+Base package: `it.csanfilippo.stirpe`.
+
+## Build environment
+
+- Gradle daemon runs on Azul JDK 21, auto-provisioned via foojay (`gradle/gradle-daemon-jvm.properties`).
+- Configuration cache and build cache are enabled (`gradle.properties`); build logic must stay configuration-cache compatible.
