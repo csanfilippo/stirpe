@@ -32,6 +32,10 @@ data class Family(
     val members: List<IndividualXref>
         get() = spouses + children.map { it.individual }
 
+    /** Whether any family event is recorded. */
+    val hasEvents: Boolean
+        get() = listOf(engagement, marriage, separation, divorce, annulment).any { it != null }
+
     /**
      * The state of the couple, from its events. When several apply, the later stage wins:
      * annulled, then divorced, then separated, then married, then engaged.

@@ -14,6 +14,11 @@ package it.csanfilippo.stirpe.model
  *
  * Individuals and families are kept in the order they were added ("tree order"). Queries about an
  * xref that is not in the tree return nothing rather than failing.
+ *
+ * Start from [EMPTY] and edit, or build a whole tree at once with [of].
+ *
+ * Parents, ancestors and descendants follow every link between a child and a family, whatever its
+ * [Pedigree]: adoptive and foster parents count as parents.
  */
 class FamilyTree private constructor(
     private val individualsByXref: Map<IndividualXref, Individual>,
@@ -106,8 +111,12 @@ class FamilyTree private constructor(
     }
 
     /**
-     * Removes the individual and every link to it. A family left with no spouses and no children
-     * is removed too.
+     * Removes the individual and every link to it.
+     *
+     * A family the individual belonged to is removed too if it is left recording nothing: no
+     * children, and at most one spouse with no family events. So deleting someone's only partner
+     * leaves no empty partnership behind, while a family that still has children, or a marriage
+     * date, is kept.
      */
     fun removeIndividual(xref: IndividualXref): FamilyTree {
         require(xref in individualsByXref) { "No individual $xref in the tree" }
@@ -119,7 +128,10 @@ class FamilyTree private constructor(
                 }
                 val spouses = family.spouses - xref
                 val children = family.children.filter { it.individual != xref }
-                if (spouses.isNotEmpty() || children.isNotEmpty()) {
+                val recordsSomething = children.isNotEmpty() ||
+                    spouses.size == 2 ||
+                    (spouses.size == 1 && family.hasEvents)
+                if (recordsSomething) {
                     put(family.xref, family.copy(spouses = spouses, children = children))
                 }
             }
@@ -215,8 +227,67 @@ class FamilyTree private constructor(
     companion object {
         val EMPTY: FamilyTree = FamilyTree(emptyMap(), emptyMap())
 
+        /**
+         * A tree of [individuals] and [families], in the order given, checked as a whole in one
+         * pass. Use it to build a large tree at once, for example from a file: each edit costs time
+         * in proportion to the size of the tree, so building a large tree edit by edit is slow.
+         *
+         * Fails with an [IllegalArgumentException] if the records break an invariant of [FamilyTree].
+         */
+        fun of(individuals: Iterable<Individual>, families: Iterable<Family>): FamilyTree {
+            val individualsByXref = LinkedHashMap<IndividualXref, Individual>()
+            for (individual in individuals) {
+                val previous = individualsByXref.put(individual.xref, individual)
+                require(previous == null) { "Xref ${individual.xref} is used more than once" }
+            }
+            val individualXrefValues = individualsByXref.keys.mapTo(HashSet()) { it.value }
+            val familiesByXref = LinkedHashMap<FamilyXref, Family>()
+            for (family in families) {
+                require(family.xref.value !in individualXrefValues && familiesByXref.put(family.xref, family) == null) {
+                    "Xref ${family.xref} is used more than once"
+                }
+                val missing = family.members.filter { it !in individualsByXref }
+                require(missing.isEmpty()) { "Family ${family.xref} refers to individuals not in the tree: $missing" }
+            }
+            val unordered = individualsOnOrBelowACycle(familiesByXref.values)
+            require(unordered.isEmpty()) {
+                "Some individuals would be their own ancestors; the loop is among: ${unordered.take(10)}"
+            }
+            return FamilyTree(individualsByXref, familiesByXref)
+        }
+
         private val byMarriageDate: Comparator<Family> =
             compareBy(nullsLast<PartialDate>()) { family: Family -> family.marriage?.date?.sortDate }
+
+        /**
+         * Orders individuals parents-first (Kahn's algorithm on parent-to-child links). Whoever can't
+         * be ordered is on a loop of descent or descends from one. Empty when there is no loop.
+         */
+        private fun individualsOnOrBelowACycle(families: Collection<Family>): List<IndividualXref> {
+            val childrenOf = HashMap<IndividualXref, MutableList<IndividualXref>>()
+            val unorderedParentLinks = HashMap<IndividualXref, Int>()
+            for (family in families) {
+                for (spouse in family.spouses) {
+                    for (child in family.children) {
+                        childrenOf.getOrPut(spouse) { mutableListOf() } += child.individual
+                        unorderedParentLinks[child.individual] = (unorderedParentLinks[child.individual] ?: 0) + 1
+                    }
+                }
+            }
+            val ready = ArrayDeque(childrenOf.keys.filter { it !in unorderedParentLinks })
+            while (ready.isNotEmpty()) {
+                for (child in childrenOf[ready.removeFirst()].orEmpty()) {
+                    val left = unorderedParentLinks.getValue(child) - 1
+                    if (left == 0) {
+                        unorderedParentLinks.remove(child)
+                        ready += child
+                    } else {
+                        unorderedParentLinks[child] = left
+                    }
+                }
+            }
+            return unorderedParentLinks.keys.sortedBy { it.value }
+        }
     }
 }
 

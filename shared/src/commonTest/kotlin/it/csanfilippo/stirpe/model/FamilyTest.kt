@@ -3,6 +3,8 @@ package it.csanfilippo.stirpe.model
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class FamilyTest {
 
@@ -40,6 +42,18 @@ class FamilyTest {
     @Test
     fun aChildIsBornIntoTheFamilyUnlessStated() {
         assertEquals(Pedigree.Birth, Child(i("C")).pedigree)
+    }
+
+    @Test
+    fun hasEventsWhenAnyFamilyEventIsRecorded() {
+        val couple = family("F1", spouses = listOf("A", "B"))
+
+        assertFalse(couple.hasEvents)
+        assertTrue(couple.copy(engagement = Event()).hasEvents)
+        assertTrue(couple.copy(marriage = Event()).hasEvents)
+        assertTrue(couple.copy(separation = Event()).hasEvents)
+        assertTrue(couple.copy(divorce = Event()).hasEvents)
+        assertTrue(couple.copy(annulment = Event()).hasEvents)
     }
 
     @Test
