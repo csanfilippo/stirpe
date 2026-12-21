@@ -5,10 +5,13 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -16,11 +19,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import it.csanfilippo.stirpe.App
+import it.csanfilippo.stirpe.gedcom.LoadReport
 import it.csanfilippo.stirpe.layout.gedcomOf
 import it.csanfilippo.stirpe.layout.randomTree
 import it.csanfilippo.stirpe.model.IndividualXref
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -166,6 +171,112 @@ class AppTest {
         assertNull(state.focus)
         assertEquals(2_000, state.chart.cards.size)
         assertEquals(i("I1000"), state.selected)
+    }
+
+    @Test
+    fun fitsTheToolbarInTheSmallestWindow() = runDesktopComposeUiTest(width = 1000, height = 600) {
+        val file = gedcomOf(randomTree(individuals = 300, seed = 3))
+        val state = StirpeState()
+        setContent { App(state, FakeFiles(mapOf("/trees/t.ged" to file)), startupFile = "/trees/t.ged") }
+        waitUntil(timeoutMillis = 10_000) { state.document != null }
+        waitForIdle()
+        if (state.reportVisible) onNodeWithText("Close").performClick()
+        // Focused, and with matches to step through: the toolbar at its fullest.
+        onNode(hasSetTextAction()).performTextInput("surname1")
+        onNodeWithText("Focus on selected").performClick()
+        waitForIdle()
+        assertTrue(state.focus != null && state.matches.size > 1)
+        screenshot("9-smallest-window")
+
+        for (control in listOf("Open…", "Fit", "Whole tree", "3 generations", "↑", "↓")) {
+            val bounds = onNodeWithText(control).fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.width > 0f && bounds.left >= 0f && bounds.right <= 1000f, "$control is at $bounds")
+        }
+        val search = onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue(search.width >= 190f, "The search box is $search")
+        onNodeWithText("Load report").assertIsDisplayed()
+    }
+
+    @Test
+    fun theChartKeysWorkAfterAClickOnTheToolbarButNotInTheSearchBox() = opened { state ->
+        onNodeWithText("Close").performClick()
+        onNodeWithText("Fit").performMouseInput { click() }
+        waitForIdle()
+        val fitted = state.viewport
+        onRoot().performKeyInput { pressKey(Key.Minus) }
+        waitForIdle()
+        assertTrue(state.viewport.scale < fitted.scale, "Zoomed out with the focus on the Fit button")
+
+        // In the search box the same keys edit the text.
+        val search = onNode(hasSetTextAction())
+        search.performMouseInput { click() }
+        waitForIdle()
+        val before = state.viewport
+        search.performKeyInput {
+            pressKey(Key.Minus)
+            pressKey(Key.DirectionLeft)
+        }
+        waitForIdle()
+        assertEquals(before, state.viewport)
+    }
+
+    @Test
+    fun opensTheFileChosenInTheDialog() = runDesktopComposeUiTest(width = 1280, height = 800) {
+        val state = StirpeState()
+        val path = "/trees/three-generations.ged"
+        setContent { App(state, FakeFiles(mapOf(path to fixture), chosen = path)) }
+        waitForIdle()
+        onNodeWithText("No family tree open").assertExists()
+        onNodeWithText("Open…").performClick()
+        waitUntil(timeoutMillis = 10_000) { state.document != null }
+        assertEquals("three-generations.ged – Stirpe", state.windowTitle)
+    }
+
+    @Test
+    fun changesNothingWhenTheDialogIsCancelled() = runDesktopComposeUiTest(width = 1280, height = 800) {
+        val state = StirpeState()
+        setContent { App(state, FakeFiles(emptyMap(), chosen = null)) }
+        waitForIdle()
+        onNodeWithText("Open a GEDCOM file…").performClick()
+        waitForIdle()
+        assertNull(state.document)
+        assertNull(state.error)
+        onNodeWithText("No family tree open").assertExists()
+        onNodeWithText("Open a GEDCOM file…").assertIsEnabled()
+    }
+
+    @Test
+    fun showsTheTextOfEveryCardInACrowdedView() = runDesktopComposeUiTest(width = 1600, height = 1000) {
+        val tree = randomTree(individuals = 2_000, seed = 7)
+        val state = StirpeState()
+        setContent { App(state) }
+        waitForIdle()
+        state.opened(Document("big.ged", tree, LoadReport("UTF-8", "5.5.1", emptyList(), emptyList())))
+        waitForIdle()
+        // The most crowded part of the chart, at the least zoom at which text is drawn.
+        val layout = state.chart
+        val crowded = layout.cards.maxBy { card -> layout.cards.count { abs(it.centerX - card.centerX) < 1100f && abs(it.centerY - card.centerY) < 800f } }
+        state.show(crowded.individual)
+        repeat(3) { state.zoomOut() }
+        assertTrue(state.viewport.scale in 0.4f..0.45f, "${state.viewport}")
+        waitForIdle()
+
+        val chart = onNodeWithTag(CHART_TAG).fetchSemanticsNode().boundsInRoot
+        val image = captureToImage().toAwtImage()
+        val viewport = state.viewport
+        val inView = layout.cards.filter { card ->
+            viewport.toScreenX(card.x) >= 0f && viewport.toScreenX(card.right) <= chart.width &&
+                viewport.toScreenY(card.y) >= 0f && viewport.toScreenY(card.bottom) <= chart.height
+        }
+        assertTrue(inView.size > ChartPainter.TEXT_PER_FRAME, "${inView.size} cards in view, more than one frame measures")
+        val withoutText = inView.filter { card ->
+            // The given name: some pixel in its place is much darker than the card.
+            val left = chart.left + viewport.toScreenX(card.x + 14f)
+            val top = chart.top + viewport.toScreenY(card.y + 8f)
+            val pixels = (0 until 20).flatMap { dx -> (0 until 6).map { dy -> image.getRGB(left.toInt() + dx, top.toInt() + dy) } }
+            pixels.none { rgb -> (rgb shr 16 and 0xFF) + (rgb shr 8 and 0xFF) + (rgb and 0xFF) < 3 * 150 }
+        }
+        assertTrue(withoutText.isEmpty(), "${withoutText.size} of ${inView.size} cards show no text")
     }
 
     @Test

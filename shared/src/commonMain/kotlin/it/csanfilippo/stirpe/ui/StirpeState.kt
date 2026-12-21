@@ -224,12 +224,20 @@ class StirpeState {
 
     // Finding
 
-    /** Finds the individuals named like [query] and shows the first. */
+    /**
+     * Finds the individuals named like [query] and shows the first. While the chart is focused, the
+     * first is the first in the focused chart, if any is: typing does not take the chart away from
+     * where it is focused unless nobody there matches.
+     */
     fun search(query: String) {
         this.query = query
         matches = document?.names?.find(query).orEmpty()
         matchSet = matches.toHashSet()
-        matchIndex = if (matches.isEmpty()) -1 else 0
+        matchIndex = when {
+            matches.isEmpty() -> -1
+            focus != null -> matches.indexOfFirst { chart.card(it) != null }.coerceAtLeast(0)
+            else -> 0
+        }
         currentMatch?.let(::show)
     }
 

@@ -172,6 +172,38 @@ class ChartLayoutTest {
     }
 
     @Test
+    fun keepsEachMarriageLabelOffTheLinesOfTheOtherMarriages() {
+        val layout = ChartLayout.of(TreeSketches.threeMarriages)
+        val label = layout.labels.single { it.family == FamilyXref("F2") }
+        val others = layout.lines.filter { it.family != FamilyXref("F2") }
+
+        assertTrue(
+            others.none { line -> line.points.zipWithNext().any { (a, b) -> segmentMeetsBox(a.x, a.y, b.x, b.y, label.left, label.top, label.right, label.bottom) } },
+            "${label.text} is clear of the line to the third wife",
+        )
+        // That line runs below the label of the second marriage, and carries its own.
+        val third = layout.lines.single { it.family == FamilyXref("F3") && it.points.size == 4 }
+        assertTrue(third.points[1].y > label.bottom)
+        assertEquals(third.points[1].y, layout.labels.single { it.family == FamilyXref("F3") }.center.y)
+    }
+
+    @Test
+    fun drawsOneLineBetweenACoupleMarriedTwiceWithBothLabelsReadable() {
+        val layout = ChartLayout.of(TreeSketches.marriedTwice)
+        val coupleLines = layout.lines.filter { it.child == null && it.family in listOf(FamilyXref("F1"), FamilyXref("F2")) && it.points.size == 2 && it.points[0].y == it.points[1].y && it.points[0].y == layout.at("a").centerY }
+
+        assertEquals(1, coupleLines.size, "One line between them, without the strokes of the divorce they married again after")
+        val labels = layout.labels.filter { it.family in listOf(FamilyXref("F1"), FamilyXref("F2")) }.sortedBy { it.center.y }
+        assertEquals(listOf("div. 1930", "m. 1935"), labels.map { it.text })
+        assertTrue(labels[0].bottom < labels[1].top, "One above the other")
+        assertEquals(labels[0].center.x, labels[1].center.x)
+        // The same for a childless couple.
+        val childless = layout.labels.filter { it.family in listOf(FamilyXref("F3"), FamilyXref("F4")) }.sortedBy { it.center.y }
+        assertEquals(listOf("div. 1955", "m. 1960"), childless.map { it.text })
+        assertTrue(childless[0].bottom < childless[1].top)
+    }
+
+    @Test
     fun placesSeparateTreesApartAndStartsAtTheOrigin() {
         val layout = ChartLayout.of(TreeSketches.separateTrees)
 

@@ -114,6 +114,40 @@ class ChartPainterTest {
     }
 
     @Test
+    fun measuresTheTextOfACrowdedViewOverAFewFrames() {
+        val big = ChartLayout.of(randomTree(individuals = 2_000, seed = 7))
+        val scale = 0.5f
+        val (width, height) = 1600 to 1000
+        // The most crowded view of the chart at a scale where text is drawn.
+        fun inView(centerX: Float, centerY: Float) = big.cards.filter { card ->
+            abs(card.centerX - centerX) < width / scale / 2 && abs(card.centerY - centerY) < height / scale / 2
+        }
+        val center = big.cards.maxBy { inView(it.centerX, it.centerY).size }
+        val view = Viewport(scale, width / 2f - center.centerX * scale, height / 2f - center.centerY * scale)
+        val visible = big.cards.count { card ->
+            card.right >= view.toChartX(0f) && card.x <= view.toChartX(width.toFloat()) &&
+                card.bottom >= view.toChartY(0f) && card.y <= view.toChartY(height.toFloat())
+        }
+        assertTrue(visible > 2 * ChartPainter.TEXT_PER_FRAME, "$visible cards in view")
+
+        val picture = picture(big, width, height)
+        val firstFrame = measureTime { picture.draw(view) }
+        println("The first frame of $visible readable cards took $firstFrame")
+        assertEquals(ChartPainter.TEXT_PER_FRAME, picture.painter.measuredCards)
+        assertTrue(picture.painter.textPending)
+        var frames = 1
+        while (picture.painter.textPending && frames < 100) {
+            picture.draw(view)
+            frames++
+        }
+        assertEquals(visible, picture.painter.measuredCards, "Every card in view has its text")
+        assertEquals((visible + ChartPainter.TEXT_PER_FRAME - 1) / ChartPainter.TEXT_PER_FRAME, frames)
+        // Once measured, the text stays: the next frame measures nothing and has nothing left to do.
+        picture.draw(view)
+        assertTrue(!picture.painter.textPending)
+    }
+
+    @Test
     fun drawsALargeChartFittedToTheViewQuickly() {
         val big = ChartLayout.of(randomTree(individuals = 2_000, seed = 7))
         val picture = picture(big, width = 1280, height = 800)

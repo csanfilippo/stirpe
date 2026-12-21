@@ -5,7 +5,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,12 +30,16 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -43,8 +49,12 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +64,7 @@ import it.csanfilippo.stirpe.ui.GedcomFiles
 import it.csanfilippo.stirpe.ui.LoadReportDialog
 import it.csanfilippo.stirpe.ui.ReportText
 import it.csanfilippo.stirpe.ui.StirpeState
+import it.csanfilippo.stirpe.ui.chartKey
 import kotlinx.coroutines.launch
 
 /**
@@ -71,6 +82,8 @@ fun App(
     val rootFocus = remember { FocusRequester() }
     val chartFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
+    var searching by remember { mutableStateOf(false) }
+    val density = LocalDensity.current.density
     val open: () -> Unit = {
         if (files != null && state.opening == null) {
             scope.launch { files.choose()?.let { state.open(it, files) } }
@@ -87,11 +100,16 @@ fun App(
             Modifier
                 .fillMaxSize()
                 .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && shortcut(event, state, open, searchFocus) }
+                // The chart's keys work wherever the focus is, such as on a button just clicked,
+                // except in the search box, where they edit the text.
+                .onKeyEvent { event ->
+                    event.type == KeyEventType.KeyDown && !searching && state.document != null && chartKey(state, event.key, density)
+                }
                 .focusRequester(rootFocus)
                 .focusable(),
         ) {
             Column {
-                Toolbar(state, files != null, open, searchFocus, chartFocus)
+                Toolbar(state, files != null, open, searchFocus, chartFocus, onSearching = { searching = it })
                 HorizontalDivider()
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val document = state.document
@@ -139,29 +157,43 @@ private fun shortcut(event: KeyEvent, state: StirpeState, open: () -> Unit, sear
     return true
 }
 
+/**
+ * Open, zoom, focus and find, in one row. When the window is narrow, the name of the individual the
+ * chart is focused on gives way first, so that every control stays in reach.
+ */
 @Composable
-private fun Toolbar(state: StirpeState, canOpen: Boolean, open: () -> Unit, searchFocus: FocusRequester, chartFocus: FocusRequester) {
+private fun Toolbar(
+    state: StirpeState,
+    canOpen: Boolean,
+    open: () -> Unit,
+    searchFocus: FocusRequester,
+    chartFocus: FocusRequester,
+    onSearching: (Boolean) -> Unit,
+) {
     val hasDocument = state.document != null
     Row(
         Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        FilledTonalButton(onClick = open, enabled = canOpen && state.opening == null) { Text("Open…") }
-        Spacer(Modifier.width(12.dp))
+        FilledTonalButton(
+            onClick = open,
+            enabled = canOpen && state.opening == null,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+        ) { Text("Open…") }
+        Spacer(Modifier.width(8.dp))
         TextButton(onClick = state::fit, enabled = hasDocument) { Text("Fit") }
-        TextButton(onClick = state::zoomOut, enabled = hasDocument) { Text("−") }
+        SmallButton("−", "Zoom out", state::zoomOut, enabled = hasDocument)
         Text(
             if (hasDocument) "${state.zoomPercent}%" else "",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.width(48.dp),
         )
-        TextButton(onClick = state::zoomIn, enabled = hasDocument) { Text("+") }
-        Spacer(Modifier.width(12.dp))
-        FocusControls(state)
-        Spacer(Modifier.weight(1f))
-        SearchField(state, hasDocument, searchFocus, chartFocus)
+        SmallButton("+", "Zoom in", state::zoomIn, enabled = hasDocument)
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) { FocusControls(state) }
+        SearchField(state, hasDocument, searchFocus, chartFocus, onSearching)
         Text(
             when {
                 state.query.isBlank() -> ""
@@ -171,16 +203,28 @@ private fun Toolbar(state: StirpeState, canOpen: Boolean, open: () -> Unit, sear
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(76.dp),
+            maxLines = 1,
+            modifier = Modifier.width(68.dp),
         )
-        TextButton(onClick = state::previousMatch, enabled = state.matches.size > 1) { Text("↑") }
-        TextButton(onClick = state::nextMatch, enabled = state.matches.size > 1) { Text("↓") }
+        SmallButton("↑", "Previous match", state::previousMatch, enabled = state.matches.size > 1)
+        SmallButton("↓", "Next match", state::nextMatch, enabled = state.matches.size > 1)
     }
+}
+
+/** A button of one symbol, such as + or ↑, which [description] names for screen readers. */
+@Composable
+private fun SmallButton(symbol: String, description: String, onClick: () -> Unit, enabled: Boolean = true) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.width(40.dp).semantics { contentDescription = description },
+    ) { Text(symbol) }
 }
 
 /** Switches between the whole tree and the part around one individual, and sets how many generations that part has. */
 @Composable
-private fun FocusControls(state: StirpeState) {
+private fun RowScope.FocusControls(state: StirpeState) {
     val focus = state.focus
     if (focus == null) {
         val selected = state.selected
@@ -193,21 +237,28 @@ private fun FocusControls(state: StirpeState) {
         style = MaterialTheme.typography.bodyMedium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.widthIn(max = 220.dp).padding(start = 8.dp, end = 4.dp),
+        modifier = Modifier.weight(1f, fill = false).widthIn(max = 220.dp).padding(start = 8.dp, end = 4.dp),
     )
-    TextButton(onClick = state::fewerGenerations, enabled = state.focusGenerations > 1) { Text("−") }
+    SmallButton("−", "Fewer generations", state::fewerGenerations, enabled = state.focusGenerations > 1)
     Text(
         ReportText.count(state.focusGenerations, "generation"),
         style = MaterialTheme.typography.bodyMedium,
         textAlign = TextAlign.Center,
+        maxLines = 1,
     )
-    TextButton(onClick = state::moreGenerations, enabled = state.focusGenerations < StirpeState.MAX_GENERATIONS) { Text("+") }
+    SmallButton("+", "More generations", state::moreGenerations, enabled = state.focusGenerations < StirpeState.MAX_GENERATIONS)
     TextButton(onClick = state::showWholeTree) { Text("Whole tree") }
 }
 
 /** Finds by name as you type; Enter shows the next match, Shift+Enter the previous, Escape clears. */
 @Composable
-private fun SearchField(state: StirpeState, enabled: Boolean, searchFocus: FocusRequester, chartFocus: FocusRequester) {
+private fun SearchField(
+    state: StirpeState,
+    enabled: Boolean,
+    searchFocus: FocusRequester,
+    chartFocus: FocusRequester,
+    onSearching: (Boolean) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     BasicTextField(
         value = state.query,
@@ -217,7 +268,8 @@ private fun SearchField(state: StirpeState, enabled: Boolean, searchFocus: Focus
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         modifier = Modifier
-            .width(260.dp)
+            .width(200.dp)
+            .onFocusChanged { onSearching(it.isFocused) }
             .focusRequester(searchFocus)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

@@ -78,9 +78,27 @@ data class ChartLine(
     val child: IndividualXref? = null,
 )
 
-/** Text centred on [center], such as `m. 1925` or `div. 1975` under a couple. */
+/**
+ * Text centred on [center], such as `m. 1925` or `div. 1975` under a couple. The layout keeps a box
+ * of [width] by [height] around it clear of cards, other labels and other couples' lines, so the
+ * text never seems to belong to someone else.
+ */
 data class ChartLabel(
     val text: String,
     val center: ChartPoint,
     val family: FamilyXref,
-)
+) {
+    /** Room for the text at 11 points in common fonts, with a little to spare. */
+    val width: Float get() = text.length * CHAR_WIDTH + PADDING
+    val height: Float get() = HEIGHT
+    val left: Float get() = center.x - width / 2
+    val top: Float get() = center.y - height / 2
+    val right: Float get() = center.x + width / 2
+    val bottom: Float get() = center.y + height / 2
+
+    companion object {
+        const val HEIGHT = 16f
+        private const val CHAR_WIDTH = 6.5f
+        private const val PADDING = 8f
+    }
+}

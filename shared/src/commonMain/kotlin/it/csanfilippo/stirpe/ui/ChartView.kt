@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -22,10 +23,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
@@ -56,8 +53,8 @@ import it.csanfilippo.stirpe.model.Sex
 import kotlin.math.pow
 
 /**
- * The chart [layout]: drag or scroll to pan, Ctrl+wheel or +/− to zoom at the pointer or the
- * middle, 0 to fit, the arrow keys to pan, a click to select a card and Escape to clear it.
+ * The chart [layout]: drag or scroll to pan, Ctrl+wheel to zoom at the pointer, a click to select a
+ * card. Its keys ([chartKey]) are the window's.
  */
 @Composable
 internal fun ChartView(state: StirpeState, layout: ChartLayout, focusRequester: FocusRequester, modifier: Modifier = Modifier) {
@@ -68,6 +65,9 @@ internal fun ChartView(state: StirpeState, layout: ChartLayout, focusRequester: 
         // Text is measured in chart units, at one pixel per unit, and scales with the chart.
         ChartPainter(layout, TextMeasurer(fontFamilyResolver, Density(1f), layoutDirection, cacheSize = 0))
     }
+    // Read while drawing, and moved on when cards were left without their text, so that the
+    // next frame measures more of them.
+    val textRound = remember(painter) { mutableIntStateOf(0) }
     Canvas(
         modifier
             .testTag(CHART_TAG)
@@ -75,7 +75,6 @@ internal fun ChartView(state: StirpeState, layout: ChartLayout, focusRequester: 
             .onSizeChanged { state.viewSized(it.width.toFloat(), it.height.toFloat(), density) }
             .focusRequester(focusRequester)
             .focusable()
-            .onKeyEvent { event -> event.type == KeyEventType.KeyDown && chartKey(state, event.key, density) }
             .pointerInput(state) {
                 detectTapGestures(onTap = { point ->
                     focusRequester.requestFocus()
@@ -108,14 +107,20 @@ internal fun ChartView(state: StirpeState, layout: ChartLayout, focusRequester: 
                 }
             },
     ) {
+        textRound.intValue
         painter.draw(this, state.viewport, state.selected, state.matchSet, state.currentMatch, ChartColors.Light)
+        if (painter.textPending) textRound.intValue++
     }
 }
 
 /** The test tag of the chart, for UI tests. */
 internal const val CHART_TAG = "chart"
 
-private fun chartKey(state: StirpeState, key: Key, density: Float): Boolean {
+/**
+ * Does what [key] does to the chart, at [density] pixels per density-independent one: +/− zoom at
+ * the middle, 0 fits, the arrows pan and Escape clears the selection. Says whether it did anything.
+ */
+internal fun chartKey(state: StirpeState, key: Key, density: Float): Boolean {
     val step = KEY_STEP * density
     when (key) {
         Key.Plus, Key.Equals, Key.NumPadAdd -> state.zoomIn()
@@ -180,6 +185,10 @@ internal data class ChartColors(
 /**
  * Draws a [ChartLayout]. The lines are built once; the text of each card is measured the first time
  * the card is drawn large enough to read, then kept. Only what is in view is drawn.
+ *
+ * Measuring text is slow, so a frame measures the text of [TEXT_PER_FRAME] cards at most: zoomed
+ * into a crowded part of a large chart, the rest of the cards show their text a frame or two later
+ * (see [textPending]) instead of the first frame taking a fraction of a second.
  */
 internal class ChartPainter(private val layout: ChartLayout, private val measurer: TextMeasurer) {
 
@@ -199,6 +208,14 @@ internal class ChartPainter(private val layout: ChartLayout, private val measure
     private val cardTexts = HashMap<IndividualXref, CardText>()
     private val labelTexts = HashMap<Int, TextLayoutResult>()
     private val dagger by lazy { measure("†", DAGGER_STYLE, CARD_WIDTH) }
+    private var textBudget = 0
+
+    /** Whether the last frame drew a card in view without its text, for want of time to measure it. */
+    var textPending: Boolean = false
+        private set
+
+    /** How many cards' text has been measured so far. */
+    internal val measuredCards: Int get() = cardTexts.size
 
     fun draw(
         scope: DrawScope,
@@ -210,6 +227,8 @@ internal class ChartPainter(private val layout: ChartLayout, private val measure
     ) = with(scope) {
         val scale = viewport.scale
         val pixel = 1f / scale
+        textBudget = TEXT_PER_FRAME
+        textPending = false
         val visible = Rect(viewport.toChartX(0f), viewport.toChartY(0f), viewport.toChartX(size.width), viewport.toChartY(size.height))
         withTransform({
             translate(viewport.offsetX, viewport.offsetY)
@@ -233,16 +252,16 @@ internal class ChartPainter(private val layout: ChartLayout, private val measure
             val readable = scale >= TEXT_SCALE
             if (readable) {
                 for ((index, label) in layout.labels.withIndex()) {
-                    if (label.center.x !in visible.left - 100f..visible.right + 100f || label.center.y !in visible.top - 20f..visible.bottom + 20f) continue
+                    if (label.right < visible.left || label.left > visible.right || label.bottom < visible.top || label.top > visible.bottom) continue
                     val text = labelTexts.getOrPut(index) { measure(label.text, LABEL_STYLE, CARD_WIDTH * 2) }
-                    val topLeft = Offset(label.center.x - text.size.width / 2f, label.center.y - text.size.height / 2f)
+                    // The box is the room the layout kept clear for the label, so that it hides no one else's line.
                     drawRoundRect(
                         colors.labelBackground,
-                        topLeft = topLeft - Offset(3f, 0f),
-                        size = Size(text.size.width + 6f, text.size.height.toFloat()),
+                        topLeft = Offset(label.left, label.top),
+                        size = Size(label.width, label.height),
                         cornerRadius = CornerRadius(3f),
                     )
-                    drawText(text, colors.secondaryText, topLeft)
+                    drawText(text, colors.secondaryText, Offset(label.center.x - text.size.width / 2f, label.center.y - text.size.height / 2f))
                 }
             }
 
@@ -292,13 +311,17 @@ internal class ChartPainter(private val layout: ChartLayout, private val measure
         drawRoundRect(border, topLeft, size, corner, style = Stroke(borderWidth))
         if (!readable) return
 
-        val text = cardTexts.getOrPut(card.individual) {
+        val text = cardTexts[card.individual] ?: if (textBudget > 0) {
+            textBudget--
             val room = CARD_WIDTH - PADDING - STRIPE - DAGGER_ROOM
             CardText(
                 givenName = measure(card.givenName, GIVEN_NAME_STYLE, room),
                 surname = card.surname.takeIf { it.isNotEmpty() }?.let { measure(it, SURNAME_STYLE, room) },
                 lifeSpan = card.lifeSpan.takeIf { it.isNotEmpty() }?.let { measure(it, LIFE_SPAN_STYLE, CARD_WIDTH - PADDING - STRIPE) },
-            )
+            ).also { cardTexts[card.individual] = it }
+        } else {
+            textPending = true
+            return
         }
         val left = card.x + STRIPE + PADDING
         drawText(text.givenName, colors.text, Offset(left, card.y + 6f))
@@ -319,7 +342,10 @@ internal class ChartPainter(private val layout: ChartLayout, private val measure
     private fun Rect.touches(other: Rect): Boolean =
         right >= other.left && left <= other.right && bottom >= other.top && top <= other.bottom
 
-    private companion object {
+    companion object {
+        /** The most cards whose text one frame measures: about 15 ms of work. */
+        const val TEXT_PER_FRAME = 40
+
         /** Below this many pixels per unit, card text is too small to read and is not drawn. */
         const val TEXT_SCALE = 0.4f
 

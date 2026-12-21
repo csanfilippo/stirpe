@@ -164,10 +164,15 @@ Layout Kernel (ELK).
 *Outcome (M3).* The custom layered layout held up; ELK was not needed. Each tree in the hard-case
 set, and random trees of up to 2,000 individuals with cousin marriages, remarriages and loops, passes
 the same checks: one card each, no overlaps, children below their parents, every line ending on its
-card, no line through a card. A 2,000-individual file is read and laid out in about 0.1 s, and a
-frame of its chart is drawn in about 10 ms without a GPU. A whole file that large draws correctly
-but is hard to read, because many families marry across lines; the focus view (D7) is the answer
-there, so it shipped with M3.
+card, no line through a card, no two families' lines along each other, and each marriage label clear
+of everything but its own couple's lines. Rows with many overlapping lines between them are further
+apart, so that each line has a depth of its own. The one exception left is a line between spouses
+in different rows, which may cross the cards and, rarely (0.5% of labels in the random trees), the
+labels between them. A 2,000-individual file is read and laid out in about 0.1 s, and a frame of its
+chart is drawn in about 10 ms without a GPU; zoomed into a crowded part, card text is measured over a
+few frames rather than all in one. A whole file that large draws correctly but is hard to read,
+because many families marry across lines; the focus view (D7) is the answer there, so it shipped
+with M3.
 
 ## Open questions
 

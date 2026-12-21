@@ -184,6 +184,25 @@ class StirpeStateTest {
     }
 
     @Test
+    fun findingWhileFocusedStaysInTheFocusedChartIfSomeoneThereMatches() {
+        val state = showing()
+        state.focusOn(i("c4"))
+        val chart = state.chart
+
+        // Carla Conti comes first in the whole tree, but c4 is in the focused chart.
+        state.search("c")
+        assertEquals(i("w2"), state.matches.first())
+        assertEquals(i("c4"), state.currentMatch)
+        assertEquals(i("c4"), state.focus)
+        assertEquals(chart, state.chart)
+
+        // Nobody in the focused chart is called Carla, so the chart focuses on her.
+        state.search("carla")
+        assertEquals(i("w2"), state.focus)
+        assertEquals(i("w2"), state.selected)
+    }
+
+    @Test
     fun changesTheGenerationsOfTheFocusedChart() {
         val state = showing()
         state.focusOn(i("a"))

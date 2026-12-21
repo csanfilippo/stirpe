@@ -157,6 +157,21 @@ internal object TreeSketches {
         person("loner2")
     }
 
+    /**
+     * A couple who divorced and married each other again, recorded as two families, with a child
+     * of each; and a childless couple who did the same.
+     */
+    val marriedTwice = sketch {
+        man("a", "Mario Rossi", born = 1895)
+        woman("b", "Anna Verdi", born = 1898)
+        family("F1", "a", "b", children = listOf("c1"), married = 1920, divorced = 1930)
+        family("F2", "a", "b", children = listOf("c2"), married = 1935)
+        man("x", "Luigi Neri")
+        woman("y", "Rita Gallo")
+        family("F3", "x", "y", married = 1950, divorced = 1955)
+        family("F4", "x", "y", married = 1960)
+    }
+
     val all: Map<String, FamilyTree> = mapOf(
         "nuclearFamily" to nuclearFamily,
         "remarriage" to remarriage,
@@ -167,5 +182,6 @@ internal object TreeSketches {
         "twelveGenerations" to twelveGenerations,
         "incompleteFamilies" to incompleteFamilies,
         "separateTrees" to separateTrees,
+        "marriedTwice" to marriedTwice,
     )
 }
