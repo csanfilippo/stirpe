@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Purpose
 
-Stirpe renders family trees from GEDCOM files. Use GEDCOM's own vocabulary for domain names (individual, family, spouse, child, event, cross-reference / xref) rather than ad-hoc synonyms.
+Stirpe edits and renders family trees stored as GEDCOM files; GEDCOM is its only file format. Use GEDCOM's own vocabulary for domain names (individual, family, spouse, child, event, cross-reference / xref) rather than ad-hoc synonyms.
 
 Supported format: GEDCOM 5.5 at minimum; later versions may be added.
 
@@ -20,25 +20,29 @@ Supporting a new GEDCOM version must be a parser change only, never a domain-mod
 
 ## Project state
 
-Freshly generated Kotlin Multiplatform + Compose Multiplatform template targeting **Desktop (JVM) only**. `Greeting`, `sayHello`, `App`'s button demo and the `example()` tests are template scaffolding, not domain code.
+Kotlin Multiplatform + Compose Multiplatform app targeting **Desktop (JVM) only**. The template scaffolding has been removed; `App()` shows only an empty state. There are no tests yet.
+
+The MVP scope, milestones (M0–M6) and open questions are in `docs/MVP.md`. M0 (scaffolding removed, CI) is done.
 
 ## Commands
 
 - Run desktop app: `./gradlew :desktopApp:run`
 - Run with Compose hot reload: `./gradlew :desktopApp:hotRun --auto`
 - All tests (`commonTest` + `jvmTest`): `./gradlew :shared:jvmTest`
-- Single test class/method: `./gradlew :shared:jvmTest --tests "it.csanfilippo.stirpe.SharedCommonTest.example"`
+- Single test class/method: `./gradlew :shared:jvmTest --tests "it.csanfilippo.stirpe.SomeTest.someMethod"`
 - Full verification: `./gradlew check`
 - Native installer for current OS (dmg/msi/deb): `./gradlew :desktopApp:packageDistributionForCurrentOS`
 
 No linter or formatter is configured; `kotlin.code.style=official` is the only style setting.
+
+CI (`.github/workflows/ci.yml`) runs `./gradlew check` on Linux and Windows for every push and pull request.
 
 ## Architecture
 
 Two Gradle modules, versions centralized in `gradle/libs.versions.toml`:
 
 - `:shared` — KMP module (only `jvm()` target). All app logic and Compose UI live here.
-  - `commonMain`: platform-agnostic code and UI. Platform differences are expressed with `expect`/`actual` (see `Platform.kt` → `Platform.jvm.kt`).
+  - `commonMain`: platform-agnostic code and UI. Platform differences are expressed with `expect`/`actual`.
   - `jvmMain`: JVM `actual` implementations.
   - `commonTest` uses `kotlin.test`; since JVM is the only target, it runs through `jvmTest`.
   - Compose resources go in `src/commonMain/composeResources/` and are accessed via the generated `stirpe.shared.generated.resources.Res` accessor.
