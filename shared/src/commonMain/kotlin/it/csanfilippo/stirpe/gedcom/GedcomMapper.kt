@@ -105,7 +105,13 @@ internal class GedcomMapper(
 
         // Notes first, so that individuals can refer to notes further down the file.
         for (record in records) {
-            if (record.tag == "NOTE" && record.xref != null && record.xref !in noteRecords) noteRecords[record.xref] = record
+            val xref = record.xref
+            if (record.tag != "NOTE" || xref == null) continue
+            if (xref in noteRecords) {
+                report.problem(record.line, "Cross-reference @$xref@ is used again; this record is skipped.")
+            } else {
+                noteRecords[xref] = record
+            }
         }
         val usedXrefs = HashSet<String>()
         for (record in records) {
@@ -331,13 +337,21 @@ internal class GedcomMapper(
         return ChildLink(family, famc.line, relationship)
     }
 
-    /** The event of [node], unless [current] already holds one: only the first of a kind is kept. */
-    private fun firstEvent(current: Event?, node: GedcomNode, path: String, ignoring: Set<String> = emptySet()): Event {
+    /**
+     * The event of [node], unless [current] already holds one: only the first of a kind is kept.
+     * GEDCOM gives `Y` to say that an event happened; some programs write `N` to say that it did
+     * not, so an event marked `N` is skipped.
+     */
+    private fun firstEvent(current: Event?, node: GedcomNode, path: String, ignoring: Set<String> = emptySet()): Event? {
+        val value = node.value?.trim().orEmpty()
+        if (value.equals("N", ignoreCase = true)) {
+            report.problem(node.line, "${node.tag} N is read as \"did not happen\", so the event is skipped.")
+            return current
+        }
         if (current != null) {
             report.notKept("$path (repeated)", node.line)
             return current
         }
-        val value = node.value?.trim().orEmpty()
         if (value.isNotEmpty() && !value.equals("Y", ignoreCase = true)) {
             report.problem(node.line, "Text \"$value\" after ${node.tag} is not kept.")
         }

@@ -114,10 +114,17 @@ class GedcomReaderTest {
             "0 @N1@ NOTE First note,",
             "1 CONT on two lines.",
             "0 @N2@ NOTE Nobody refers to this one.",
+            "0 @N1@ NOTE A second record with the same cross-reference.",
         )
 
         assertEquals("First note,\non two lines.\n\nSecond note.", result.individual("I1").note)
-        assertEquals(listOf(LoadProblem(HEADER_LINES + 4, "Note @N9@ is not in the file; skipped.")), result.report.problems)
+        assertEquals(
+            listOf(
+                LoadProblem(HEADER_LINES + 4, "Note @N9@ is not in the file; skipped."),
+                LoadProblem(HEADER_LINES + 8, "Cross-reference @N1@ is used again; this record is skipped."),
+            ),
+            result.report.problems,
+        )
         assertEquals(listOf(NotKept("NOTE", 1, HEADER_LINES + 7)), result.report.notKept)
     }
 
@@ -147,6 +154,25 @@ class GedcomReaderTest {
             listOf(NotKept("INDI.NAME (other names)", 1, HEADER_LINES + 3), NotKept("INDI.BIRT (repeated)", 1, HEADER_LINES + 6)),
             result.report.notKept,
         )
+    }
+
+    @Test
+    fun skipsAnEventMarkedAsNotHappened() {
+        val result = read(
+            "0 @I1@ INDI", "1 DEAT N",
+            "0 @F1@ FAM", "1 HUSB @I1@", "1 DIV N", "1 DIV", "2 DATE 1970",
+        )
+
+        assertNull(result.individual("I1").death)
+        assertEquals(Event(GenealogicalDate.Simple(PartialDate(1970))), result.family("F1").divorce)
+        assertEquals(
+            listOf(
+                "DEAT N is read as \"did not happen\", so the event is skipped.",
+                "DIV N is read as \"did not happen\", so the event is skipped.",
+            ),
+            result.problemMessages(),
+        )
+        assertTrue(result.report.notKept.isEmpty())
     }
 
     @Test

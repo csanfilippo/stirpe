@@ -91,6 +91,29 @@ class DecodingTest {
     }
 
     @Test
+    fun ignoresAUtf8ByteOrderMarkOnAFileThatIsNotUtf8() {
+        val mark = bytes(0xEF, 0xBB, 0xBF)
+        val ignored = "The file starts with a UTF-8 byte order mark but is not valid UTF-8, so the mark was ignored."
+
+        val windows1252 = GedcomReader.read(mark + fileWithName("ANSI", "Nicol".encodeToByteArray() + bytes(0xF2)))
+        assertEquals("Nicolò", windows1252.individual("I1").name.given)
+        assertEquals("Windows-1252", windows1252.report.characterSet)
+        assertEquals(listOf(ignored), windows1252.problemMessages())
+
+        val ansel = GedcomReader.read(mark + fileWithName("ANSEL", "Nicol".encodeToByteArray() + bytes(0xE1, 0x6F)))
+        assertEquals("Nicolò", ansel.individual("I1").name.given)
+        assertEquals("ANSEL", ansel.report.characterSet)
+        assertEquals(listOf(ignored), ansel.problemMessages())
+
+        val utf8 = GedcomReader.read(mark + fileWithName("UTF-8", "Nicol".encodeToByteArray() + bytes(0xF2)))
+        assertEquals("Nicolò", utf8.individual("I1").name.given)
+        assertEquals(
+            listOf(ignored, "The file declares UTF-8 but is not valid UTF-8; it was read as Windows-1252."),
+            utf8.problemMessages(),
+        )
+    }
+
+    @Test
     fun guessesWhenNoCharacterSetIsDeclaredOrItIsUnknown() {
         val undeclared = GedcomReader.read(fileWithName(null, "Nicolò".encodeToByteArray()))
         val unknown = GedcomReader.read(fileWithName("MACINTOSH", "Nicolo".encodeToByteArray()))

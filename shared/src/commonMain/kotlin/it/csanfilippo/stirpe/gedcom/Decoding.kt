@@ -4,17 +4,21 @@ package it.csanfilippo.stirpe.gedcom
 internal class DecodedText(val text: String, val characterSet: String)
 
 /**
- * Decodes a GEDCOM file. A byte order mark, or the zero bytes of UTF-16, decide first; otherwise the
- * character set the header declares (`1 CHAR …`). When the declaration is missing, unknown or
- * wrong, the text is read as UTF-8 if it is valid UTF-8 and as Windows-1252 otherwise, and the
- * report says so. A file that declares a single-byte character set (ANSEL, ANSI, ASCII) but whose
+ * Decodes a GEDCOM file. A byte order mark, or the zero bytes of UTF-16, decide first, unless a
+ * UTF-8 mark is on a file that is not UTF-8; otherwise the character set the header declares
+ * (`1 CHAR …`). When the declaration is missing, unknown or wrong, the text is read as UTF-8 if it
+ * is valid UTF-8 and as Windows-1252 otherwise, and the report says so. A file that declares a single-byte character set (ANSEL, ANSI, ASCII) but whose
  * bytes are UTF-8 is read as UTF-8: such a file was most likely saved again as UTF-8 by a program
  * that kept its header, and accented letters in genuine ANSEL or Windows-1252 text are almost never
  * valid UTF-8. The text is returned in Unicode Normalization Form C.
  */
 internal fun decodeGedcom(bytes: ByteArray, report: ReportBuilder): DecodedText {
     val decoded = when {
-        bytes.startsWith(0xEF, 0xBB, 0xBF) -> utf8OrWindows1252(bytes, from = 3, report, "UTF-8")
+        bytes.startsWith(0xEF, 0xBB, 0xBF) -> validUtf8(bytes, from = 3)?.let { DecodedText(it, "UTF-8") } ?: run {
+            // The mark is wrong, so the header decides, as if the mark were not there.
+            report.problem(null, "The file starts with a UTF-8 byte order mark but is not valid UTF-8, so the mark was ignored.")
+            decodeAsDeclared(bytes.copyOfRange(3, bytes.size), report)
+        }
         bytes.startsWith(0xFF, 0xFE) -> DecodedText(utf16(bytes, from = 2, littleEndian = true, report), "UTF-16")
         bytes.startsWith(0xFE, 0xFF) -> DecodedText(utf16(bytes, from = 2, littleEndian = false, report), "UTF-16")
         bytes.startsWith(0x30, 0x00) -> DecodedText(utf16(bytes, from = 0, littleEndian = true, report), "UTF-16")
@@ -34,7 +38,7 @@ private fun decodeAsDeclared(bytes: ByteArray, report: ReportBuilder): DecodedTe
         }
     }
     return when (declared?.uppercase()) {
-        "UTF-8", "UTF8", "UNICODE" -> utf8OrWindows1252(bytes, from = 0, report, declared)
+        "UTF-8", "UTF8", "UNICODE" -> utf8OrWindows1252(bytes, report, declared)
         "ANSEL" -> {
             val ansel = decodeAnsel(bytes)
             when (val unknown = ansel.unknownBytes) {
@@ -51,8 +55,8 @@ private fun decodeAsDeclared(bytes: ByteArray, report: ReportBuilder): DecodedTe
             report.problem(null, "The file declares ASCII but contains other characters; it was read as Windows-1252.")
             DecodedText(windows1252(bytes), "Windows-1252")
         }
-        null -> utf8OrWindows1252(bytes, from = 0, report, declared = null)
-        else -> utf8OrWindows1252(bytes, from = 0, report, declared)
+        null -> utf8OrWindows1252(bytes, report, declared = null)
+        else -> utf8OrWindows1252(bytes, report, declared)
     }
 }
 
@@ -60,9 +64,9 @@ private fun decodeAsDeclared(bytes: ByteArray, report: ReportBuilder): DecodedTe
  * Reads [bytes] as UTF-8 if they are valid UTF-8, and as Windows-1252 otherwise. Reports anything
  * that differs from what the file [declared].
  */
-private fun utf8OrWindows1252(bytes: ByteArray, from: Int, report: ReportBuilder, declared: String?): DecodedText {
-    val utf8 = validUtf8(bytes, from)
-    val result = if (utf8 != null) DecodedText(utf8, "UTF-8") else DecodedText(windows1252(bytes, from), "Windows-1252")
+private fun utf8OrWindows1252(bytes: ByteArray, report: ReportBuilder, declared: String?): DecodedText {
+    val utf8 = validUtf8(bytes, from = 0)
+    val result = if (utf8 != null) DecodedText(utf8, "UTF-8") else DecodedText(windows1252(bytes), "Windows-1252")
     when {
         declared == null ->
             report.problem(null, "The file does not declare its character set; it was read as ${result.characterSet}.")
@@ -116,9 +120,9 @@ private fun utf16(bytes: ByteArray, from: Int, littleEndian: Boolean, report: Re
     }.concatToString()
 }
 
-private fun windows1252(bytes: ByteArray, from: Int = 0): String =
-    CharArray(bytes.size - from) { index ->
-        val byte = bytes[from + index].toInt() and 0xFF
+private fun windows1252(bytes: ByteArray): String =
+    CharArray(bytes.size) { index ->
+        val byte = bytes[index].toInt() and 0xFF
         if (byte in 0x80..0x9F) WINDOWS_1252_80_TO_9F[byte - 0x80] else byte.toChar()
     }.concatToString()
 
