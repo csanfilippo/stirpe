@@ -46,6 +46,8 @@ Two Gradle modules, versions centralized in `gradle/libs.versions.toml`:
   - `jvmMain`: JVM `actual` implementations.
   - `commonTest` uses `kotlin.test`; since JVM is the only target, it runs through `jvmTest`.
   - Compose resources go in `src/commonMain/composeResources/` and are accessed via the generated `stirpe.shared.generated.resources.Res` accessor.
+  - Packages follow the design boundaries: `model` is the family-tree domain model; `gedcom` is the GEDCOM layer, whose only public API is `GedcomReader` and its `LoadReport`.
+  - GEDCOM fixture files for reader tests are in `src/jvmTest/resources/gedcom/` (see its README; `make_fixtures.py` regenerates all but `three-generations.ged`). Reader unit tests in `commonTest` use inline GEDCOM text.
 - `:desktopApp` — plain Kotlin/JVM module; only the `main()` entry point (`it.csanfilippo.stirpe.MainKt`) that opens a window hosting `App()` from `:shared`. Keep it a thin shell.
 
 Base package: `it.csanfilippo.stirpe`.

@@ -1,0 +1,48 @@
+0 HEAD
+1 GEDC
+2 VERS 5.5
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Pietro /Greco/
+1 SEX X
+1 BIRT
+2 DATE 31 FEB 1900
+1 DEAT
+2 DATE INT 1960 (from the gravestone)
+   1 OCCU Fisherman
+1 NOTE @N9@
+1 FAMS @F1@
+this line is not GEDCOM
+0 @I2@ INDI
+1 name Teresa /Greco/
+1 FAMS @F1@
+1 FAMC @F9@
+0 @I2@ INDI
+1 NAME Duplicate /Record/
+0 INDI
+1 NAME Without /Xref/
+0 @I3@ INDI
+1 NAME Marco /Greco/
+1 FAMC @F1@
+0 @I4@ INDI
+1 NAME Elena /Greco/
+3 NOTE skips a level
+0 @I5@ INDI
+1 NAME Loop /One/
+0 @I6@ INDI
+1 NAME Loop /Two/
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 HUSB @I4@
+1 CHIL @I99@
+1 CHIL @I1@
+0 @F2@ FAM
+1 HUSB @I5@
+1 CHIL @I6@
+0 @F3@ FAM
+1 HUSB @I6@
+1 CHIL @I5@
+0 @F4@ FAM
+1 MARR
+2 DATE 1900

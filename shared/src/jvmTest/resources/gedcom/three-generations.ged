@@ -1,0 +1,139 @@
+0 HEAD
+1 SOUR STIRPE
+2 NAME Stirpe test fixture
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+1 SUBM @U1@
+0 @U1@ SUBM
+1 NAME Stirpe fixtures
+0 @I1@ INDI
+1 NAME Salvatore /Russo/
+2 GIVN Salvatore
+2 SURN Russo
+1 SEX M
+1 BIRT
+2 DATE 3 FEB 1871
+2 PLAC Agrigento, Sicilia, Italia
+1 DEAT
+2 DATE ABT 1940
+2 PLAC Agrigento, Sicilia, Italia
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME Concetta /Lo Bianco/
+1 SEX F
+1 BIRT
+2 DATE 1875
+1 DEAT Y
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Giuseppe /Russo/
+1 SEX M
+1 BIRT
+2 DATE 12 MAR 1901
+2 PLAC Agrigento, Sicilia, Italia
+1 DEAT
+2 DATE 7 NOV 1975
+2 PLAC Torino, Piemonte, Italia
+1 BURI
+2 PLAC Agrigento, Sicilia, Italia
+1 NOTE Emigrated to Torino in 1925 and came back after the war.
+2 CONT Worked as a stone
+2 CONC mason.
+1 FAMC @F1@
+1 FAMS @F2@
+1 FAMS @F3@
+0 @I4@ INDI
+1 NAME Maria Grazia /Caruso/
+1 SEX F
+1 BIRT
+2 DATE BET 1900 AND 1905
+1 FAMS @F2@
+0 @I5@ INDI
+1 NAME Rosalia /Mancuso/
+1 SEX F
+1 BIRT
+2 DATE BEF 1910
+1 NOTE @N1@
+1 FAMS @F3@
+0 @I6@ INDI
+1 NAME Nicolò /Russo/
+1 SEX M
+1 BIRT
+2 DATE 1926
+2 PLAC Torino, Piemonte, Italia
+1 FAMC @F2@
+1 FAMS @F5@
+0 @I7@ INDI
+1 NAME Lucia /Russo/
+1 SEX F
+1 BIRT
+2 DATE MAR 1929
+1 FAMC @F2@
+0 @I8@ INDI
+1 NAME Agata /Russo/
+1 SEX F
+1 BIRT
+2 DATE EST 1948
+1 FAMC @F3@
+0 @I9@ INDI
+1 NAME Saverio /Russo/
+1 SEX M
+1 BIRT
+2 DATE (during the war)
+1 FAMC @F4@
+2 PEDI birth
+1 FAMC @F3@
+2 PEDI adopted
+0 @I10@ INDI
+1 NAME Anna /Ferraro/
+1 SEX F
+1 BIRT
+2 DATE AFT 1930
+1 FAMS @F5@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I3@
+1 MARR
+2 DATE 1898
+2 PLAC Agrigento, Sicilia, Italia
+0 @F2@ FAM
+1 HUSB @I3@
+1 WIFE @I4@
+1 CHIL @I6@
+1 CHIL @I7@
+1 MARR
+2 DATE 14 JUN 1925
+2 PLAC Torino, Piemonte, Italia
+1 ANUL
+2 DATE 1940
+0 @F3@ FAM
+1 HUSB @I3@
+1 WIFE @I5@
+1 CHIL @I8@
+1 CHIL @I9@
+1 MARR
+2 DATE 1946
+2 PLAC Agrigento, Sicilia, Italia
+1 _UID 6F1D0C2A
+0 @F4@ FAM
+1 CHIL @I9@
+0 @F5@ FAM
+1 HUSB @I6@
+1 WIFE @I10@
+1 ENGA
+2 DATE 1954
+1 MARR
+2 DATE 10 SEP 1955
+2 PLAC Torino, Piemonte, Italia
+1 EVEN
+2 TYPE Separation
+2 DATE 1972
+1 DIV
+2 DATE 1975
+0 @N1@ NOTE Born in Palermo; moved to Agrigento as a child.
+0 @S1@ SOUR
+1 TITL Parish register of San Gerlando
+0 TRLR
