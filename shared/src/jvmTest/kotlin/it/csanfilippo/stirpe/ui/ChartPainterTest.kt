@@ -81,7 +81,9 @@ class ChartPainterTest {
         // The vertical line from the couple down to the children's bus.
         val descent = layout.lines.first { it.child == null && it.points.size == 2 && it.points[0].x == it.points[1].x }
         val x = viewport.toScreenX(descent.points[0].x)
-        val y = viewport.toScreenY((descent.points[0].y + descent.points[1].y) / 2)
+        // Just above the bus: higher up, the couple's label ("m. 1925") covers the line, and how far
+        // down its box reaches depends on the platform's font.
+        val y = viewport.toScreenY(descent.points[1].y - 6f)
         // The line is thinner than two pixels and smoothed, so its pixels mix its colour with the background's.
         val darkest = (-1..1).map { image.at(x + it, y) }.minBy { it and 0xFF }
         assertTrue(listOf(16, 8, 0).all { (darkest shr it and 0xFF) < 0xC0 }, "No line at the descent: #%06X".format(darkest and 0xFFFFFF))
