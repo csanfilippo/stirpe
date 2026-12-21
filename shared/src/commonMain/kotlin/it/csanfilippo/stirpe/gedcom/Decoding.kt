@@ -7,7 +7,10 @@ internal class DecodedText(val text: String, val characterSet: String)
  * Decodes a GEDCOM file. A byte order mark, or the zero bytes of UTF-16, decide first; otherwise the
  * character set the header declares (`1 CHAR …`). When the declaration is missing, unknown or
  * wrong, the text is read as UTF-8 if it is valid UTF-8 and as Windows-1252 otherwise, and the
- * report says so. The text is returned in Unicode Normalization Form C.
+ * report says so. A file that declares a single-byte character set (ANSEL, ANSI, ASCII) but whose
+ * bytes are UTF-8 is read as UTF-8: such a file was most likely saved again as UTF-8 by a program
+ * that kept its header, and accented letters in genuine ANSEL or Windows-1252 text are almost never
+ * valid UTF-8. The text is returned in Unicode Normalization Form C.
  */
 internal fun decodeGedcom(bytes: ByteArray, report: ReportBuilder): DecodedText {
     val decoded = when {
@@ -23,6 +26,13 @@ internal fun decodeGedcom(bytes: ByteArray, report: ReportBuilder): DecodedText 
 
 private fun decodeAsDeclared(bytes: ByteArray, report: ReportBuilder): DecodedText {
     val declared = declaredCharacterSet(bytes)
+    if (declared != null && declared.uppercase() in SINGLE_BYTE_SETS && bytes.any { it < 0 }) {
+        val utf8 = validUtf8(bytes, from = 0)
+        if (utf8 != null) {
+            report.problem(null, "The file declares $declared, but its text is UTF-8; it was read as UTF-8.")
+            return DecodedText(utf8, "UTF-8")
+        }
+    }
     return when (declared?.uppercase()) {
         "UTF-8", "UTF8", "UNICODE" -> utf8OrWindows1252(bytes, from = 0, report, declared)
         "ANSEL" -> {
@@ -34,8 +44,7 @@ private fun decodeAsDeclared(bytes: ByteArray, report: ReportBuilder): DecodedTe
             }
             DecodedText(ansel.text, "ANSEL")
         }
-        "ANSI", "WINDOWS", "WINDOWS-1252", "CP1252", "ISO-8859-1", "ISO8859-1", "LATIN1" ->
-            DecodedText(windows1252(bytes), "Windows-1252")
+        in WINDOWS_1252_NAMES -> DecodedText(windows1252(bytes), "Windows-1252")
         "ASCII" -> if (bytes.all { it >= 0 }) {
             DecodedText(windows1252(bytes), "ASCII")
         } else {
@@ -52,11 +61,7 @@ private fun decodeAsDeclared(bytes: ByteArray, report: ReportBuilder): DecodedTe
  * that differs from what the file [declared].
  */
 private fun utf8OrWindows1252(bytes: ByteArray, from: Int, report: ReportBuilder, declared: String?): DecodedText {
-    val utf8 = try {
-        bytes.decodeToString(from, bytes.size, throwOnInvalidSequence = true)
-    } catch (_: CharacterCodingException) {
-        null
-    }
+    val utf8 = validUtf8(bytes, from)
     val result = if (utf8 != null) DecodedText(utf8, "UTF-8") else DecodedText(windows1252(bytes, from), "Windows-1252")
     when {
         declared == null ->
@@ -70,6 +75,18 @@ private fun utf8OrWindows1252(bytes: ByteArray, from: Int, report: ReportBuilder
     }
     return result
 }
+
+/** [bytes] from [from] read as UTF-8, or `null` if they are not valid UTF-8. */
+private fun validUtf8(bytes: ByteArray, from: Int): String? = try {
+    bytes.decodeToString(from, bytes.size, throwOnInvalidSequence = true)
+} catch (_: CharacterCodingException) {
+    null
+}
+
+private val WINDOWS_1252_NAMES = setOf("ANSI", "WINDOWS", "WINDOWS-1252", "CP1252", "ISO-8859-1", "ISO8859-1", "LATIN1")
+
+/** Declared character sets that use one byte per character. */
+private val SINGLE_BYTE_SETS = WINDOWS_1252_NAMES + setOf("ANSEL", "ASCII")
 
 /** The value of `1 CHAR` in the header, read before the rest of the file is decoded. */
 internal fun declaredCharacterSet(bytes: ByteArray): String? {

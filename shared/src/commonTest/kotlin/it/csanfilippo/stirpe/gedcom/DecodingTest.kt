@@ -101,6 +101,27 @@ class DecodingTest {
     }
 
     @Test
+    fun readsAFileThatDeclaresASingleByteCharacterSetButIsUtf8AsUtf8() {
+        for (declared in listOf("ANSEL", "ANSI", "ASCII")) {
+            val result = GedcomReader.read(fileWithName(declared, "Nicolò".encodeToByteArray()))
+
+            assertEquals("Nicolò", result.individual("I1").name.given, declared)
+            assertEquals("UTF-8", result.report.characterSet, declared)
+            assertEquals(
+                listOf("The file declares $declared, but its text is UTF-8; it was read as UTF-8."),
+                result.problemMessages(),
+            )
+        }
+    }
+
+    @Test
+    fun aFileThatDeclaresASingleByteCharacterSetAndHasNoAccentsIsReadAsDeclared() {
+        val (name, characterSet) = nameAndCharset(fileWithName("ANSEL", "Nicolo".encodeToByteArray()))
+
+        assertEquals("Nicolo" to "ANSEL", name to characterSet)
+    }
+
+    @Test
     fun readsAnselWithItsDiacriticsBeforeTheLetter() {
         fun ansel(vararg values: Int) = GedcomReader.read(fileWithName("ANSEL", bytes(*values))).individual("I1").name.given
 

@@ -180,4 +180,26 @@ class GedcomFixturesTest {
         println("Read ${individuals} individuals (${text.size / 1024} KiB) in $took")
         assertTrue(took < 10.seconds, "Reading took $took")
     }
+
+    @Test
+    fun aLargeFileWithALoopReadsQuickly() {
+        // One line of descent, 20,000 generations long, whose last individual is also the first one's parent.
+        val individuals = 20_000
+        val text = buildString {
+            append("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n")
+            for (n in 1..individuals) append("0 @I$n@ INDI\n1 NAME Given$n /Russo/\n")
+            for (n in 1 until individuals) append("0 @F$n@ FAM\n1 HUSB @I$n@\n1 CHIL @I${n + 1}@\n")
+            append("0 @F0@ FAM\n1 HUSB @I$individuals@\n1 CHIL @I1@\n0 TRLR\n")
+        }.encodeToByteArray()
+
+        val (result, took) = measureTimedValue { GedcomReader.read(text) }
+
+        assertEquals(individuals - 1, result.tree.ancestors(IndividualXref("I$individuals")).size)
+        assertEquals(
+            listOf("Family @F0@ would make Given1 Russo (@I1@) their own ancestor; that child link is skipped."),
+            result.report.problems.map { it.message },
+        )
+        println("Read ${individuals} individuals with a loop in $took")
+        assertTrue(took < 10.seconds, "Reading took $took")
+    }
 }

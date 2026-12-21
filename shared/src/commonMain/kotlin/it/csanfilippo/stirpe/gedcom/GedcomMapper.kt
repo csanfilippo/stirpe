@@ -20,15 +20,38 @@ internal class MappedTree(val tree: FamilyTree, val gedcomVersion: String?)
  * the [report].
  *
  * Families are the source of truth for relationships (`HUSB`, `WIFE`, `CHIL`). The links that
- * individuals give back (`FAMS`, `FAMC`) only fill gaps, and give each child's pedigree.
+ * individuals give back (`FAMS`, `FAMC`, and the family of an `ADOP` event) only fill gaps.
+ * A child's pedigree comes from `FAMC.PEDI`, or else from a relationship to each parent: the
+ * `ADOP` event, or the `_FREL` and `_MREL` tags that some programs write.
  */
 internal class GedcomMapper(
     private val records: List<GedcomNode>,
     private val report: ReportBuilder,
 ) {
-    private class Pointer(val xref: String, val line: Int)
+    /** A pointer to [xref], given on [line] by a [tag] such as `HUSB` or `FAMS`. */
+    private class Pointer(val xref: String, val line: Int, val tag: String)
 
-    private class ChildLink(val family: String, val line: Int, val pedigree: Pedigree)
+    /**
+     * What the file says about how a child relates to the parents of one family: one [pedigree]
+     * for the family (`PEDI`), or a relationship to the husband and to the wife (`ADOP`,
+     * `_FREL`, `_MREL`), such as `adopted` or `natural`, in lower case.
+     */
+    private class Relationship(val line: Int) {
+        var pedigree: Pedigree? = null
+        var toHusband: String? = null
+        var toWife: String? = null
+
+        val givesEachParent: Boolean get() = toHusband != null || toWife != null
+
+        /** Takes from [other] what this one does not say yet. */
+        fun fillFrom(other: Relationship) {
+            pedigree = pedigree ?: other.pedigree
+            toHusband = toHusband ?: other.toHusband
+            toWife = toWife ?: other.toWife
+        }
+    }
+
+    private class ChildLink(val family: String, val line: Int, val relationship: Relationship)
 
     private class IndividualRecord(
         val individual: Individual,
@@ -41,7 +64,13 @@ internal class GedcomMapper(
         val childPointers = mutableListOf<Pointer>()
         val spouses = mutableListOf<String>()
         val children = mutableListOf<String>()
-        val pedigrees = HashMap<String, Pedigree>()
+
+        /** `HUSB` or `WIFE` for each spouse the family itself lists. */
+        val roles = HashMap<String, String>()
+
+        /** The line of each child link, for the report. */
+        val childLines = HashMap<String, Int>()
+        val relationships = HashMap<String, Relationship>()
         var engagement: Event? = null
         var marriage: Event? = null
         var separation: Event? = null
@@ -58,6 +87,7 @@ internal class GedcomMapper(
     fun map(): MappedTree {
         readRecords()
         reconcileLinks()
+        breakLoops()
         val tree = buildTree()
         for ((xref, note) in noteRecords) if (xref !in usedNotes) report.notKept("NOTE", note.line)
         return MappedTree(tree, gedcomVersion)
@@ -127,10 +157,14 @@ internal class GedcomMapper(
                 "DEAT" -> death = firstEvent(death, node, "INDI.DEAT")
                 "NOTE" -> readNote(node, "INDI.NOTE")?.let(notes::add)
                 "FAMS" -> {
-                    pointer(node)?.let { spouseLinks += Pointer(it, node.line) }
+                    pointer(node)?.let { spouseLinks += Pointer(it, node.line, node.tag) }
                     for (part in node.children) report.notKept("INDI.FAMS.${part.tag}", part.line)
                 }
-                "FAMC" -> pointer(node)?.let { childLinks += ChildLink(it, node.line, readPedigree(node)) }
+                "FAMC" -> {
+                    val relationship = readChildRelationship(node)
+                    pointer(node)?.let { childLinks += ChildLink(it, node.line, relationship) }
+                }
+                "ADOP" -> readAdoption(node)?.let(childLinks::add)
                 else -> report.notKept("INDI.${node.tag}", node.line)
             }
         }
@@ -149,10 +183,16 @@ internal class GedcomMapper(
         val draft = FamilyDraft(xref, record.line)
         for (node in record.children) {
             when (node.tag) {
-                "HUSB", "WIFE", "CHIL" -> {
-                    val pointers = if (node.tag == "CHIL") draft.childPointers else draft.spousePointers
-                    pointer(node)?.let { pointers += Pointer(it, node.line) }
+                "HUSB", "WIFE" -> {
+                    pointer(node)?.let { draft.spousePointers += Pointer(it, node.line, node.tag) }
                     for (part in node.children) report.notKept("FAM.${node.tag}.${part.tag}", part.line)
+                }
+                "CHIL" -> {
+                    val relationship = readChildRelationship(node)
+                    pointer(node)?.let { child ->
+                        draft.childPointers += Pointer(child, node.line, node.tag)
+                        draft.relationships.getOrPut(child) { Relationship(node.line) }.fillFrom(relationship)
+                    }
                 }
                 "ENGA" -> draft.engagement = firstEvent(draft.engagement, node, "FAM.ENGA")
                 "MARR" -> draft.marriage = firstEvent(draft.marriage, node, "FAM.MARR")
@@ -175,26 +215,50 @@ internal class GedcomMapper(
 
     // Parts of records
 
+    /**
+     * Reads `NAME Given /Surname/ Suffix`. The slashes mark the surname; without them, `GIVN` and
+     * `SURN` say which part is which. A name written surname first, `/Surname/ Given`, keeps its
+     * given name. Whatever the name cannot keep is reported: a suffix, a `GIVN` or `SURN` that
+     * differs from the name, and a word order other than given name first.
+     */
     private fun readName(node: GedcomNode): PersonalName {
         val value = node.value.orEmpty()
+        // In GIVN and SURN, commas separate several names.
+        val givenPart = node.child("GIVN")?.value?.replace(',', ' ')?.asName()
+        val surnamePart = node.child("SURN")?.value?.replace(',', ' ')?.asName()
         val firstSlash = value.indexOf('/')
         val secondSlash = if (firstSlash < 0) -1 else value.indexOf('/', firstSlash + 1)
-        var given = (if (firstSlash < 0) value else value.substring(0, firstSlash)).asName()
-        var surname = when {
-            firstSlash < 0 -> null
-            secondSlash < 0 -> value.substring(firstSlash + 1)
-            else -> value.substring(firstSlash + 1, secondSlash)
-        }?.asName()
-        val suffix = if (secondSlash < 0) null else value.substring(secondSlash + 1).asName()
+        val given: String?
+        val surname: String?
+        var suffix: String? = null
+        var asWritten = true
+        if (firstSlash < 0) {
+            surname = surnamePart
+            val whole = value.asName()
+            given = givenPart ?: whole?.let { if (surname == null) it else it.withoutSurname(surname) }
+            asWritten = whole == null || whole == PersonalName(given, surname).fullName
+        } else {
+            surname = (if (secondSlash < 0) value.substring(firstSlash + 1) else value.substring(firstSlash + 1, secondSlash))
+                .asName() ?: surnamePart
+            val before = value.substring(0, firstSlash).asName()
+            val after = if (secondSlash < 0) null else value.substring(secondSlash + 1).asName()
+            if (before == null && after != null) {
+                given = givenPart ?: after
+                asWritten = false
+            } else {
+                given = before ?: givenPart
+                suffix = after
+            }
+        }
         for (part in node.children) {
             when (part.tag) {
-                // In GIVN and SURN, commas separate several names.
-                "GIVN" -> if (given == null) given = part.value?.replace(',', ' ')?.asName()
-                "SURN" -> if (surname == null) surname = part.value?.replace(',', ' ')?.asName()
+                "GIVN" -> if (part.value?.replace(',', ' ')?.asName() != given) report.notKept("INDI.NAME.GIVN", part.line)
+                "SURN" -> if (part.value?.replace(',', ' ')?.asName() != surname) report.notKept("INDI.NAME.SURN", part.line)
                 else -> report.notKept("INDI.NAME.${part.tag}", part.line)
             }
         }
         if (suffix != null && node.child("NSFX") == null) report.notKept("INDI.NAME.NSFX", node.line)
+        if (!asWritten) report.notKept("INDI.NAME (word order)", node.line)
         return PersonalName(given, surname)
     }
 
@@ -211,24 +275,60 @@ internal class GedcomMapper(
         }
     }
 
-    private fun readPedigree(famc: GedcomNode): Pedigree {
-        var pedigree = Pedigree.Birth
-        for (part in famc.children) {
-            if (part.tag != "PEDI") {
-                report.notKept("INDI.FAMC.${part.tag}", part.line)
-                continue
-            }
-            pedigree = when (val value = part.value?.trim()?.lowercase().orEmpty()) {
-                "", "birth" -> Pedigree.Birth
-                "adopted" -> Pedigree.Adopted
-                "foster" -> Pedigree.Foster
-                else -> {
-                    report.problem(part.line, "Pedigree \"$value\" read as birth.")
-                    Pedigree.Birth
-                }
+    /** The relationship that `INDI.FAMC` or `FAM.CHIL` gives: `PEDI` (only under `FAMC`), `_FREL`, `_MREL`. */
+    private fun readChildRelationship(link: GedcomNode): Relationship {
+        val relationship = Relationship(link.line)
+        val path = if (link.tag == "FAMC") "INDI.FAMC" else "FAM.CHIL"
+        for (part in link.children) {
+            when {
+                part.tag == "PEDI" && link.tag == "FAMC" && relationship.pedigree == null ->
+                    relationship.pedigree = readPedigree(part)
+                part.tag == "_FREL" && relationship.toHusband == null -> relationship.toHusband = part.value.asRelation()
+                part.tag == "_MREL" && relationship.toWife == null -> relationship.toWife = part.value.asRelation()
+                else -> report.notKept("$path.${part.tag}", part.line)
             }
         }
-        return pedigree
+        return relationship
+    }
+
+    private fun readPedigree(pedi: GedcomNode): Pedigree? =
+        when (val value = pedi.value?.trim()?.lowercase().orEmpty()) {
+            "" -> null
+            else -> pedigreeNamed(value) ?: run {
+                report.problem(pedi.line, "Pedigree \"$value\" is not one Stirpe knows; skipped.")
+                null
+            }
+        }
+
+    /**
+     * The family that an `ADOP` event names (`2 FAMC @F1@`), as a link to it with the parents who
+     * adopted (`3 ADOP HUSB`, `WIFE` or `BOTH`). The event's date and place are not kept.
+     */
+    private fun readAdoption(adop: GedcomNode): ChildLink? {
+        val famc = adop.child("FAMC")
+        if (famc == null) {
+            report.notKept("INDI.ADOP", adop.line)
+            return null
+        }
+        for (part in adop.children) if (part !== famc) report.notKept("INDI.ADOP.${part.tag}", part.line)
+        val family = pointer(famc) ?: return null
+        var byWhom: GedcomNode? = null
+        for (part in famc.children) {
+            if (part.tag == "ADOP" && byWhom == null) byWhom = part else report.notKept("INDI.ADOP.FAMC.${part.tag}", part.line)
+        }
+        val relationship = Relationship(famc.line)
+        when (val parents = byWhom?.value?.trim()?.uppercase().orEmpty()) {
+            "HUSB" -> relationship.toHusband = ADOPTED
+            "WIFE" -> relationship.toWife = ADOPTED
+            else -> {
+                if (parents != "" && parents != "BOTH") {
+                    report.problem(byWhom!!.line, "Adoption by \"$parents\" read as adoption by both parents.")
+                }
+                relationship.toHusband = ADOPTED
+                relationship.toWife = ADOPTED
+            }
+        }
+        return ChildLink(family, famc.line, relationship)
     }
 
     /** The event of [node], unless [current] already holds one: only the first of a kind is kept. */
@@ -307,7 +407,10 @@ internal class GedcomMapper(
                     pointer.xref !in individuals -> report.problem(pointer.line, "Family @${family.xref}@ refers to @${pointer.xref}@, which is not an individual in the file; link skipped.")
                     pointer.xref in family.spouses -> report.problem(pointer.line, "Family @${family.xref}@ lists ${who(pointer.xref)} as a spouse twice; the repeat is skipped.")
                     family.spouses.size == 2 -> report.problem(pointer.line, "Family @${family.xref}@ has more than two spouses; ${who(pointer.xref)} is skipped.")
-                    else -> family.spouses += pointer.xref
+                    else -> {
+                        family.spouses += pointer.xref
+                        family.roles[pointer.xref] = pointer.tag
+                    }
                 }
             }
             for (pointer in family.childPointers) {
@@ -315,7 +418,10 @@ internal class GedcomMapper(
                     pointer.xref !in individuals -> report.problem(pointer.line, "Family @${family.xref}@ refers to @${pointer.xref}@, which is not an individual in the file; link skipped.")
                     pointer.xref in family.children -> report.problem(pointer.line, "Family @${family.xref}@ lists ${who(pointer.xref)} as a child twice; the repeat is skipped.")
                     pointer.xref in family.spouses -> report.problem(pointer.line, "Family @${family.xref}@ lists ${who(pointer.xref)} as both spouse and child; the child link is skipped.")
-                    else -> family.children += pointer.xref
+                    else -> {
+                        family.children += pointer.xref
+                        family.childLines[pointer.xref] = pointer.line
+                    }
                 }
             }
         }
@@ -341,9 +447,65 @@ internal class GedcomMapper(
                     else -> {
                         if (xref !in family.children) {
                             family.children += xref
+                            family.childLines[xref] = link.line
                             report.problem(link.line, "${who(xref)} is listed as a child of family @${link.family}@, which did not list them; added.")
                         }
-                        family.pedigrees[xref] = link.pedigree
+                        family.relationships.getOrPut(xref) { Relationship(link.line) }.fillFrom(link.relationship)
+                    }
+                }
+            }
+        }
+    }
+
+    // Loops
+
+    /**
+     * Drops the child links that would make someone their own ancestor. Follows each line of
+     * descent from the individuals in file order, and drops a link when it leads back to someone
+     * earlier on the same line. Every loop loses a link, and no other link is dropped. Takes time
+     * in proportion to the size of the file.
+     */
+    private fun breakLoops() {
+        val ids = HashMap<String, Int>(individuals.size * 2)
+        individuals.keys.forEachIndexed { id, xref -> ids[xref] = id }
+
+        class Link(val family: FamilyDraft, val child: String, val childId: Int)
+
+        val links = Array(ids.size) { mutableListOf<Link>() }
+        for (family in families.values) {
+            for (child in family.children) {
+                val childId = ids.getValue(child)
+                for (spouse in family.spouses) links[ids.getValue(spouse)] += Link(family, child, childId)
+            }
+        }
+
+        val state = IntArray(ids.size) // NOT_SEEN, ON_LINE (an ancestor on the line being followed) or DONE
+        val next = IntArray(ids.size) // the next of each individual's links to follow
+        val line = ArrayList<Int>()
+        for (start in 0 until ids.size) { // ids follow file order
+            if (state[start] != NOT_SEEN) continue
+            state[start] = ON_LINE
+            line += start
+            while (line.isNotEmpty()) {
+                val current = line.last()
+                if (next[current] == links[current].size) {
+                    state[current] = DONE
+                    line.removeAt(line.lastIndex)
+                    continue
+                }
+                val link = links[current][next[current]++]
+                if (link.child !in link.family.children) continue // dropped through the other spouse
+                when (state[link.childId]) {
+                    NOT_SEEN -> {
+                        state[link.childId] = ON_LINE
+                        line += link.childId
+                    }
+                    ON_LINE -> {
+                        link.family.children -= link.child
+                        report.problem(
+                            link.family.childLines[link.child] ?: link.family.line,
+                            "Family @${link.family.xref}@ would make ${who(link.child)} their own ancestor; that child link is skipped.",
+                        )
                     }
                 }
             }
@@ -362,7 +524,7 @@ internal class GedcomMapper(
             Family(
                 xref = FamilyXref(draft.xref),
                 spouses = draft.spouses.map(::IndividualXref),
-                children = draft.children.map { Child(IndividualXref(it), draft.pedigrees[it] ?: Pedigree.Birth) },
+                children = draft.children.map { Child(IndividualXref(it), pedigreeOf(draft, it)) },
                 engagement = draft.engagement,
                 marriage = draft.marriage,
                 separation = draft.separation,
@@ -370,34 +532,44 @@ internal class GedcomMapper(
                 annulment = draft.annulment,
             )
         }
-        return try {
-            FamilyTree.of(people, links)
-        } catch (_: IllegalArgumentException) {
-            // Everything else was checked above, so a line of descent loops back on itself.
-            treeWithoutLoops(people, links)
-        }
+        // Every link was checked above, so the tree is valid.
+        return FamilyTree.of(people, links)
     }
 
     /**
-     * Adds the families one at a time, skipping each child link that would make someone their own
-     * ancestor. Slower than [FamilyTree.of], so only used for files that need it.
+     * The pedigree of [child] in [family]: what `PEDI` says, or else the relationship to the
+     * parents when it is the same for each of them. A parent the file says nothing about is a
+     * birth parent. Otherwise birth, and the report says what could not be kept.
      */
-    private fun treeWithoutLoops(people: List<Individual>, links: List<Family>): FamilyTree {
-        var tree = FamilyTree.of(people, emptyList())
-        for (family in links) {
-            val looping = family.children.filter { child ->
-                val descendants = tree.descendants(child.individual)
-                family.spouses.any { it in descendants }
+    private fun pedigreeOf(family: FamilyDraft, child: String): Pedigree {
+        val relationship = family.relationships[child] ?: return Pedigree.Birth
+        val stated = relationship.pedigree
+        if (!relationship.givesEachParent) return stated ?: Pedigree.Birth
+        val toHusband = relationship.toHusband
+        val toWife = relationship.toWife
+        val toEachParent = family.spouses.map { spouse ->
+            when (family.roles[spouse]) {
+                "HUSB" -> toHusband ?: BIRTH
+                "WIFE" -> toWife ?: BIRTH
+                else -> if (toHusband == toWife) toHusband else null // a spouse the family does not list
             }
-            for (child in looping) {
-                report.problem(
-                    families.getValue(family.xref.value).line,
-                    "Family @${family.xref}@ would make ${who(child.individual.value)} their own ancestor; that child link is skipped.",
-                )
-            }
-            tree = tree.addFamily(family.copy(children = family.children - looping.toSet()))
+        }.ifEmpty { listOfNotNull(toHusband, toWife) }
+        val byParents = toEachParent.map { it?.let(::pedigreeNamed) }.distinct().singleOrNull()
+        val pedigree = stated ?: byParents ?: Pedigree.Birth
+        when {
+            byParents == null -> report.problem(
+                relationship.line,
+                "In family @${family.xref}@, the relationship of ${who(child)} is \"${toHusband ?: BIRTH}\" to the husband " +
+                    "and \"${toWife ?: BIRTH}\" to the wife. Stirpe keeps one relationship per family " +
+                    "(birth, adopted or foster), so it was read as ${pedigree.word}.",
+            )
+            stated != null && stated != byParents -> report.problem(
+                relationship.line,
+                "In family @${family.xref}@, ${who(child)} has pedigree \"${stated.word}\" but the relationship " +
+                    "\"${byParents.word}\" to the parents; read as ${stated.word}.",
+            )
         }
-        return tree
+        return pedigree
     }
 
     /** An individual as the report names them: "Giovanni Rossi (@I1@)", or "@I1@" without a name. */
@@ -408,6 +580,34 @@ internal class GedcomMapper(
 
     private companion object {
         val POINTER = Regex("""^@([^@\s]+)@$""")
+
+        const val NOT_SEEN = 0
+        const val ON_LINE = 1
+        const val DONE = 2
+
+        const val BIRTH = "birth"
+        const val ADOPTED = "adopted"
+
+        /** The pedigree a relationship such as `adopted` or `natural` names, or `null` for others, such as `step`. */
+        fun pedigreeNamed(relationship: String): Pedigree? = when (relationship) {
+            "birth", "natural", "biological" -> Pedigree.Birth
+            "adopted" -> Pedigree.Adopted
+            "foster" -> Pedigree.Foster
+            else -> null
+        }
+
+        val Pedigree.word: String get() = name.lowercase()
+
+        /** Lower case; `null` if blank. */
+        fun String?.asRelation(): String? = this?.trim()?.lowercase()?.ifEmpty { null }
+
+        /** This full name without [surname] at its end or start; `null` if nothing else is left. */
+        fun String.withoutSurname(surname: String): String? = when {
+            this == surname -> null
+            endsWith(" $surname") -> removeSuffix(" $surname")
+            startsWith("$surname ") -> removePrefix("$surname ")
+            else -> this
+        }
 
         /** Trimmed, with inner runs of whitespace as one space; `null` if blank. */
         fun String.asName(): String? = trim().replace(WHITESPACE, " ").ifEmpty { null }

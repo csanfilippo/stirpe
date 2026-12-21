@@ -68,6 +68,43 @@ class GedcomReaderTest {
     }
 
     @Test
+    fun readsANameWithoutSlashesFromItsParts() {
+        val result = read(
+            "0 @I1@ INDI", "1 NAME John Smith", "2 GIVN John", "2 SURN Smith",
+            "0 @I2@ INDI", "1 NAME John Smith", "2 SURN Smith",
+            "0 @I3@ INDI", "1 NAME Smith", "2 SURN Smith",
+        )
+
+        assertEquals(PersonalName("John", "Smith"), result.individual("I1").name)
+        assertEquals(PersonalName("John", "Smith"), result.individual("I2").name)
+        assertEquals(PersonalName(surname = "Smith"), result.individual("I3").name)
+        assertTrue(result.report.notKept.isEmpty())
+    }
+
+    @Test
+    fun reportsWhatANameCannotKeep() {
+        val result = read(
+            "0 @I1@ INDI", "1 NAME Bob /Smith/", "2 GIVN Robert", "2 SURN Smith",
+            "0 @I2@ INDI", "1 NAME /Kovács/ János",
+            "0 @I3@ INDI", "1 NAME Smith John", "2 SURN Smith",
+            "0 @I4@ INDI", "1 NAME John /Smith/ Jr.",
+        )
+
+        assertEquals(PersonalName("Bob", "Smith"), result.individual("I1").name)
+        assertEquals(PersonalName("János", "Kovács"), result.individual("I2").name)
+        assertEquals(PersonalName("John", "Smith"), result.individual("I3").name)
+        assertEquals(PersonalName("John", "Smith"), result.individual("I4").name)
+        assertEquals(
+            listOf(
+                NotKept("INDI.NAME.GIVN", 1, HEADER_LINES + 3),
+                NotKept("INDI.NAME (word order)", 2, HEADER_LINES + 6),
+                NotKept("INDI.NAME.NSFX", 1, HEADER_LINES + 11),
+            ),
+            result.report.notKept,
+        )
+    }
+
+    @Test
     fun readsNotesFromNoteRecordsInAnyOrder() {
         val result = read(
             "0 @I1@ INDI",
@@ -178,7 +215,81 @@ class GedcomReaderTest {
             listOf(Pedigree.Birth, Pedigree.Adopted, Pedigree.Foster, Pedigree.Birth),
             listOf("F1", "F2", "F3", "F4").map { result.family(it).children.single().pedigree },
         )
-        assertEquals(listOf("Pedigree \"sealing\" read as birth."), result.problemMessages())
+        assertEquals(listOf("Pedigree \"sealing\" is not one Stirpe knows; skipped."), result.problemMessages())
+    }
+
+    @Test
+    fun readsAnAdoptionFromTheAdoptionEvent() {
+        val result = read(
+            "0 @I1@ INDI", "1 NAME Dad /Russo/",
+            "0 @I2@ INDI", "1 NAME Mum /Russo/",
+            "0 @I3@ INDI", "1 FAMC @F1@", "1 ADOP", "2 DATE 1950", "2 FAMC @F1@", "3 ADOP BOTH",
+            // The family does not list I4, and only the adoption names it.
+            "0 @I4@ INDI", "1 NAME Lia /Russo/", "1 ADOP", "2 FAMC @F1@",
+            // Adopted by the husband only: the wife is a birth parent.
+            "0 @I5@ INDI", "1 NAME Ugo /Russo/", "1 FAMC @F1@", "1 ADOP", "2 FAMC @F1@", "3 ADOP HUSB",
+            // An adoption that names no family.
+            "0 @I6@ INDI", "1 ADOP", "2 DATE 1960",
+            "0 @F1@ FAM", "1 HUSB @I1@", "1 WIFE @I2@", "1 CHIL @I3@", "1 CHIL @I5@",
+        )
+
+        assertEquals(
+            listOf(
+                Child(i("I3"), Pedigree.Adopted),
+                Child(i("I5"), Pedigree.Birth),
+                Child(i("I4"), Pedigree.Adopted),
+            ),
+            result.family("F1").children,
+        )
+        assertEquals(
+            listOf(
+                "Lia Russo (@I4@) is listed as a child of family @F1@, which did not list them; added.",
+                "In family @F1@, the relationship of Ugo Russo (@I5@) is \"adopted\" to the husband and \"birth\" to the wife. " +
+                    "Stirpe keeps one relationship per family (birth, adopted or foster), so it was read as birth.",
+            ),
+            result.problemMessages(),
+        )
+        assertEquals(
+            listOf(NotKept("INDI.ADOP.DATE", 1, HEADER_LINES + 8), NotKept("INDI.ADOP", 1, HEADER_LINES + 22)),
+            result.report.notKept,
+        )
+    }
+
+    @Test
+    fun readsAPedigreeFromTheRelationshipToEachParent() {
+        val result = read(
+            "0 @I1@ INDI", "0 @I2@ INDI",
+            "0 @I3@ INDI", "1 FAMC @F1@", "2 _FREL Foster", "2 _MREL Foster",
+            "0 @I4@ INDI", "1 FAMC @F1@", "2 PEDI birth",
+            "0 @F1@ FAM", "1 HUSB @I1@", "1 WIFE @I2@",
+            "1 CHIL @I3@",
+            "1 CHIL @I4@", "2 _FREL Adopted", "2 _MREL Adopted",
+            "1 CHIL @I5@", "2 _FREL Natural", "2 _MREL Natural",
+            "1 CHIL @I6@", "2 _FREL Step", "2 _MREL Natural",
+            "1 CHIL @I7@", "2 _FREL Adopted", "2 _MREL Adopted",
+            // Adopted by a stepmother: the husband, about whom nothing is said, is a birth parent.
+            "1 CHIL @I9@", "2 _MREL Adopted",
+            "0 @I5@ INDI", "0 @I6@ INDI", "0 @I7@ INDI", "0 @I9@ INDI",
+            // A family with one parent: what the file says about that parent decides.
+            "0 @I8@ INDI", "0 @F2@ FAM", "1 WIFE @I8@", "1 CHIL @I7@", "2 _MREL Adopted",
+        )
+
+        assertEquals(
+            listOf(Pedigree.Foster, Pedigree.Birth, Pedigree.Birth, Pedigree.Birth, Pedigree.Adopted, Pedigree.Birth),
+            result.family("F1").children.map { it.pedigree },
+        )
+        assertEquals(Pedigree.Adopted, result.family("F2").children.single().pedigree)
+        assertEquals(
+            listOf(
+                "In family @F1@, @I4@ has pedigree \"birth\" but the relationship \"adopted\" to the parents; read as birth.",
+                "In family @F1@, the relationship of @I6@ is \"step\" to the husband and \"natural\" to the wife. " +
+                    "Stirpe keeps one relationship per family (birth, adopted or foster), so it was read as birth.",
+                "In family @F1@, the relationship of @I9@ is \"birth\" to the husband and \"adopted\" to the wife. " +
+                    "Stirpe keeps one relationship per family (birth, adopted or foster), so it was read as birth.",
+            ),
+            result.problemMessages(),
+        )
+        assertTrue(result.report.notKept.isEmpty())
     }
 
     @Test
@@ -273,6 +384,42 @@ class GedcomReaderTest {
         assertEquals(
             listOf("Family @F2@ would make Loop One (@I1@) their own ancestor; that child link is skipped."),
             result.problemMessages(),
+        )
+    }
+
+    @Test
+    fun breaksEveryLoopAndKeepsTheOtherLinks() {
+        val result = read(
+            "0 @I1@ INDI", "0 @I2@ INDI", "0 @I3@ INDI", "0 @I4@ INDI", "0 @I5@ INDI", "0 @I6@ INDI",
+            // Three generations that loop: I1 → I2 → I3 → I1.
+            "0 @F1@ FAM", "1 HUSB @I1@", "1 CHIL @I2@",
+            "0 @F2@ FAM", "1 HUSB @I2@", "1 CHIL @I3@",
+            "0 @F3@ FAM", "1 HUSB @I3@", "1 CHIL @I1@",
+            // A mother who is also her son's daughter: I5 → I6 → I5.
+            "0 @F4@ FAM", "1 HUSB @I4@", "1 WIFE @I5@", "1 CHIL @I6@",
+            "0 @F5@ FAM", "1 HUSB @I6@", "1 CHIL @I5@",
+            // A couple who are both children of their own child: one link breaks the loop through both.
+            "0 @I7@ INDI", "0 @I8@ INDI", "0 @I9@ INDI",
+            "0 @F6@ FAM", "1 HUSB @I8@", "1 WIFE @I9@", "1 CHIL @I7@",
+            "0 @F7@ FAM", "1 HUSB @I7@", "1 CHIL @I8@", "1 CHIL @I9@",
+        )
+
+        val tree = result.tree
+        assertEquals(listOf(i("I1")), tree.parents(i("I2")).map { it.xref })
+        assertEquals(listOf(i("I2")), tree.parents(i("I3")).map { it.xref })
+        assertTrue(tree.parents(i("I1")).isEmpty())
+        assertEquals(listOf(i("I6")), tree.parents(i("I5")).map { it.xref })
+        assertTrue(tree.parents(i("I6")).isEmpty())
+        assertEquals(listOf(i("I4"), i("I5")), result.family("F4").spouses)
+        assertTrue(tree.parents(i("I7")).isEmpty())
+        assertEquals(listOf(i("I7")), tree.parents(i("I9")).map { it.xref })
+        assertEquals(
+            listOf(
+                LoadProblem(HEADER_LINES + 15, "Family @F3@ would make @I1@ their own ancestor; that child link is skipped."),
+                LoadProblem(HEADER_LINES + 19, "Family @F4@ would make @I6@ their own ancestor; that child link is skipped."),
+                LoadProblem(HEADER_LINES + 29, "Family @F6@ would make @I7@ their own ancestor; that child link is skipped."),
+            ),
+            result.report.problems,
         )
     }
 
