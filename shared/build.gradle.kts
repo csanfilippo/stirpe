@@ -20,5 +20,10 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+        jvmTest.dependencies {
+            // Compose UI tests, run headless on the current OS.
+            implementation(compose.desktop.currentOs)
+            implementation(libs.compose.uiTest)
+        }
     }
 }

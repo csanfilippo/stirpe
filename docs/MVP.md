@@ -151,7 +151,7 @@ subsets fonts.
 | M0 | Remove the template scaffolding (`Greeting`, `Platform`, the button demo, the `example()` tests); CI on Linux and Windows | H2 | Done |
 | M1 | Domain model and genealogical dates, with tests | B, C (model side), E6 | Done |
 | M2 | GEDCOM 5.5 / 5.5.1 reader with load report; a set of fixture files | A2 (reading), A5, A7 | Done |
-| M3 | Open a GEDCOM file and show its load report; layout and a read-only chart: pan, zoom, select, find | A2 (opening), D. **First usable build**: Stirpe's original viewer purpose is met here. | Not started |
+| M3 | Open a GEDCOM file and show its load report; layout and a read-only chart: pan, zoom, select, find | A2 (opening), D. **First usable build**: Stirpe's original viewer purpose is met here. | Done. D1–D7; D8 and D9 deferred. Double-click to edit (D4) comes with M4. |
 | M4 | Editing and saving: forms, add relative, link, delete, undo/redo, GEDCOM writer | A1, A3, A4, A6, E | Not started |
 | M5 | PDF export | F | Not started |
 | M6 | Windows MSI, menus, icon, polish. **MVP release** | G | Not started |
@@ -160,6 +160,14 @@ subsets fonts.
 against a set of hard fixture trees: remarriage, half-siblings, cousin marriage, 10+ generations. If
 a custom layered layout proves too costly, the fallback is the layered algorithm of the Eclipse
 Layout Kernel (ELK).
+
+*Outcome (M3).* The custom layered layout held up; ELK was not needed. Each tree in the hard-case
+set, and random trees of up to 2,000 individuals with cousin marriages, remarriages and loops, passes
+the same checks: one card each, no overlaps, children below their parents, every line ending on its
+card, no line through a card. A 2,000-individual file is read and laid out in about 0.1 s, and a
+frame of its chart is drawn in about 10 ms without a GPU. A whole file that large draws correctly
+but is hard to read, because many families marry across lines; the focus view (D7) is the answer
+there, so it shipped with M3.
 
 ## Open questions
 

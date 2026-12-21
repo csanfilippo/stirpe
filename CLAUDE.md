@@ -27,9 +27,11 @@ The MVP scope, milestones and open questions are in `docs/MVP.md`. Milestone sta
 ## Commands
 
 - Run desktop app: `./gradlew :desktopApp:run`
+- Run it on a file: `./gradlew :desktopApp:run --args="/path/to/tree.ged"`
 - Run with Compose hot reload: `./gradlew :desktopApp:hotRun --auto`
 - All tests (`commonTest` + `jvmTest`): `./gradlew :shared:jvmTest`
 - Single test class/method: `./gradlew :shared:jvmTest --tests "it.csanfilippo.stirpe.SomeTest.someMethod"`
+- Screenshots from the UI tests (`ui/AppTest`), to look at by eye: set `STIRPE_SCREENSHOT_DIR` to a folder before running them
 - Full verification: `./gradlew check`
 - Native installer for current OS (dmg/msi/deb): `./gradlew :desktopApp:packageDistributionForCurrentOS`
 
@@ -46,7 +48,8 @@ Two Gradle modules, versions centralized in `gradle/libs.versions.toml`:
   - `jvmMain`: JVM `actual` implementations.
   - `commonTest` uses `kotlin.test`; since JVM is the only target, it runs through `jvmTest`.
   - Compose resources go in `src/commonMain/composeResources/` and are accessed via the generated `stirpe.shared.generated.resources.Res` accessor.
-  - Packages follow the design boundaries: `model` is the family-tree domain model; `gedcom` is the GEDCOM layer, whose only public API is `GedcomReader` and its `LoadReport`.
+  - Packages follow the design boundaries: `model` is the family-tree domain model; `gedcom` is the GEDCOM layer, whose only public API is `GedcomReader` and its `LoadReport`; `layout` turns a `FamilyTree` into a `ChartLayout` (cards, lines and labels in abstract units, no Compose), which the screen draws and the PDF export will draw; `ui` is the Compose UI, with its state in `StirpeState`. `jvmMain` adds `platform` (the native file dialog).
+  - Layout tests build trees in code (`TreeSketches`, and `randomTree` for large or random ones) and check every layout with `invariantProblems`; add a sketch for each new hard case.
   - GEDCOM fixture files for reader tests are in `src/jvmTest/resources/gedcom/` (see its README; `make_fixtures.py` regenerates all but `three-generations.ged`). Reader unit tests in `commonTest` use inline GEDCOM text.
 - `:desktopApp` — plain Kotlin/JVM module; only the `main()` entry point (`it.csanfilippo.stirpe.MainKt`) that opens a window hosting `App()` from `:shared`. Keep it a thin shell.
 
