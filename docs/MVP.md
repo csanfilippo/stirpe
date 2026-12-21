@@ -146,15 +146,15 @@ subsets fonts.
 
 ## Milestones
 
-| # | Milestone | Delivers |
-|---|-----------|----------|
-| M0 | Remove the template scaffolding (`Greeting`, the button demo, the `example()` tests); CI on Linux and Windows | H2 |
-| M1 | Domain model and genealogical dates, with tests | B, C (model side), E6 |
-| M2 | GEDCOM 5.5 / 5.5.1 reader with load report; a set of fixture files | A2, A5, A7 |
-| M3 | Layout and a read-only chart: pan, zoom, select, find | D. **First usable build**: Stirpe's original viewer purpose is met here. |
-| M4 | Editing and saving: forms, add relative, link, delete, undo/redo, GEDCOM writer | A1, A3, A4, A6, E |
-| M5 | PDF export | F |
-| M6 | Windows MSI, menus, icon, polish. **MVP release** | G |
+| # | Milestone | Delivers | Status |
+|---|-----------|----------|--------|
+| M0 | Remove the template scaffolding (`Greeting`, `Platform`, the button demo, the `example()` tests); CI on Linux and Windows | H2 | Done |
+| M1 | Domain model and genealogical dates, with tests | B, C (model side), E6 | Not started |
+| M2 | GEDCOM 5.5 / 5.5.1 reader with load report; a set of fixture files | A2, A5, A7 | Not started |
+| M3 | Layout and a read-only chart: pan, zoom, select, find | D. **First usable build**: Stirpe's original viewer purpose is met here. | Not started |
+| M4 | Editing and saving: forms, add relative, link, delete, undo/redo, GEDCOM writer | A1, A3, A4, A6, E | Not started |
+| M5 | PDF export | F | Not started |
+| M6 | Windows MSI, menus, icon, polish. **MVP release** | G | Not started |
 
 **Main risk: the layout** (D1, D6). It is the hardest part of the app. Tackle it early in M3,
 against a set of hard fixture trees: remarriage, half-siblings, cousin marriage, 10+ generations. If

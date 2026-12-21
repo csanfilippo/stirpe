@@ -20,9 +20,9 @@ Supporting a new GEDCOM version must be a parser change only, never a domain-mod
 
 ## Project state
 
-Kotlin Multiplatform + Compose Multiplatform app targeting **Desktop (JVM) only**. The template scaffolding has been removed; `App()` shows only an empty state. There are no tests yet.
+Kotlin Multiplatform + Compose Multiplatform app targeting **Desktop (JVM) only**.
 
-The MVP scope, milestones (M0–M6) and open questions are in `docs/MVP.md`. M0 (scaffolding removed, CI) is done.
+The MVP scope, milestones and open questions are in `docs/MVP.md`. Milestone status is tracked there, not in this file: update its Status column when a milestone lands.
 
 ## Commands
 
